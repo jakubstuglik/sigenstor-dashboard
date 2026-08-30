@@ -38,6 +38,9 @@
 **Never assume a change "should work" based on code inspection alone.** Historical bugs (timer closures, NiceGUI slot/context errors when updating UI from background timers/tasks, element creation order affecting layout, invalid select values, None references) only surface when actually running and clicking.
 
 ## Common Gotchas Observed
+- This app uses module-level UI globals. Keep building UI in `if __name__` *before* `ui.run()` with no `root=` argument. `ui.run(root=...)` on NiceGUI 3 made Docker :8080 freeze (no live values, nav clicks do nothing). Script-mode re-imports the file; `setup_logging` must be idempotent so logs do not explode.
+- Log rotation: stdlib `TimedRotatingFileHandler(when='midnight', backupCount=30)` plus the documented gzip `namer`/`rotator` (`name + ".gz"`).
+- DB maintenance must be incremental. The old hourly job SELECT * FROM measurements (450k+ rows), recomputed every daily total in Python, and UPSERTed all power_agg buckets. That took ~10s (up to 26s), blocked the poller (SQLite DELETE journal), and grew linearly. Recompute today+yesterday only; append newly aged power_agg windows; WAL mode.
 - NiceGUI `ui.timer(...)` callbacks and `await` loads from them often need strong try/except guards because containers can become stale after navigation.
 - Element creation order in NiceGUI columns/rows determines visual position — declare controls first if they must appear at top.
 - `ui.select(value=xxx)` will raise ValueError if xxx not in options at construction time.

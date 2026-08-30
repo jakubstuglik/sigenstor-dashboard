@@ -33,6 +33,7 @@ APP_TITLE = "SigenStor Dashboard"
 DATA_DIR = Path("data")
 LOGS_DIR = Path("logs")
 CONFIG_FILE = Path("config.json")
+LOG_RETENTION_DAYS = 30
 
 # Resolve DB and port at module load from env (prod defaults when unset).
 # This allows `PORT=8081 SIGENSTOR_DB=data/sigenstor_dev.db python main.py`
@@ -208,119 +209,47 @@ RUNNING_STATE_MAP = {  # 30051 if added later
 # LOGGING
 # =============================================================================
 
-def _compress_log(source: Path, dest: Path) -> None:
-    """Compress a rotated log file using gzip."""
+def _gzip_namer(name: str) -> str:
+    """stdlib TimedRotatingFileHandler hook: sigenstor.log.YYYY-MM-DD -> .gz"""
+    return name + ".gz"
+
+
+def _gzip_rotator(source: str, dest: str) -> None:
     import gzip
     import shutil
-    try:
-        with open(source, 'rb') as f_in:
-            with gzip.open(dest, 'wb') as f_out:
-                shutil.copyfileobj(f_in, f_out)
-        source.unlink(missing_ok=True)
-    except Exception as e:
-        try:
-            logger.warning(f"Log compression failed for {source}: {e}")
-        except Exception:
-            pass
+    with open(source, "rb") as f_in:
+        with gzip.open(dest, "wb") as f_out:
+            shutil.copyfileobj(f_in, f_out)
+    Path(source).unlink(missing_ok=True)
 
-def _compress_uncompressed_rotated() -> None:
-    """On startup, gzip any existing rotated plain .log files (e.g. sigenstor_YYYYMMDD.log) so they don't stay huge uncompressed."""
-    import gzip
-    import shutil
-    active = LOGS_DIR / "sigenstor.log"
-    for f in LOGS_DIR.glob("sigenstor_*.log"):
-        if f.name == "sigenstor.log":
-            continue
-        gz = f.with_suffix(f.suffix + ".gz") if not f.name.endswith('.gz') else f
-        # if .log make .log.gz
-        if not str(gz).endswith('.gz'):
-            gz = Path(str(f) + '.gz')
-        if gz.exists():
-            try:
-                f.unlink(missing_ok=True)
-            except Exception:
-                pass
-            continue
-        try:
-            with open(f, 'rb') as f_in:
-                with gzip.open(gz, 'wb') as f_out:
-                    shutil.copyfileobj(f_in, f_out)
-            f.unlink(missing_ok=True)
-        except Exception:
-            pass
-
-def _cleanup_old_logs(days: int = 30) -> None:
-    """Delete log files older than N days (including .gz). Uses name date or mtime fallback."""
-    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
-    for f in LOGS_DIR.glob("sigenstor_*.log*"):
-        try:
-            delete = False
-            parsed = False
-            # parse date from name like sigenstor_20260712.log or sigenstor_20260712.log.gz
-            name = f.name
-            if '_20' in name or '_19' in name:
-                # find YYYYMMDD after last _
-                parts = name.replace('.log', '').replace('.gz', '').split('_')
-                for p in parts:
-                    if len(p) == 8 and p.isdigit():
-                        log_date = datetime.strptime(p, '%Y%m%d').replace(tzinfo=timezone.utc)
-                        if log_date < cutoff:
-                            delete = True
-                        parsed = True
-                        break
-            if not parsed:
-                # fallback to file mtime
-                mtime = datetime.fromtimestamp(f.stat().st_mtime, tz=timezone.utc)
-                if mtime < cutoff:
-                    delete = True
-            if delete:
-                f.unlink(missing_ok=True)
-                try:
-                    logger.debug(f"Cleaned old log: {f.name}")
-                except Exception:
-                    pass
-        except Exception:
-            pass
 
 def setup_logging():
-    LOGS_DIR.mkdir(exist_ok=True)
-
-    # Use daily rotating file handler with compression and retention.
-    # We compress rotated files to .gz and clean old ones (name date or mtime).
-    log_file = LOGS_DIR / "sigenstor.log"
-
-    handler = logging.handlers.TimedRotatingFileHandler(
-        log_file, when='midnight', interval=1, backupCount=0, encoding='utf-8'
-    )
-    # Custom namer keeps a clean base; rotator gzips the rotated file.
-    def _log_namer(name: str) -> str:
-        p = Path(name)
-        # TimedRotating appends date suffix; keep .log then rotator will .gz it
-        return str(p.with_suffix(''))
-    handler.namer = _log_namer
-    handler.rotator = lambda source, dest: _compress_log(Path(source), Path(dest).with_name(Path(dest).name + '.gz') if not str(dest).endswith('.gz') else Path(dest))
-
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-        handlers=[
-            logging.StreamHandler(),
-            handler,
-        ],
-    )
-
-    # On startup: compress any leftover uncompressed rotated logs, then enforce retention
-    try:
-        _compress_uncompressed_rotated()
-    except Exception:
-        pass
-    try:
-        _cleanup_old_logs(30)
-    except Exception:
-        pass
-
+    # Idempotent: NiceGUI script-mode re-executes this file per client connect.
     logger = logging.getLogger("sigenstor")
-    logger.info("Logging initialized with daily rotation + gzip + 30-day retention")
+    if getattr(logger, "_sigen_configured", False):
+        return logger
+
+    LOGS_DIR.mkdir(exist_ok=True)
+    log_file = LOGS_DIR / "sigenstor.log"
+    handler = logging.handlers.TimedRotatingFileHandler(
+        log_file,
+        when="midnight",
+        interval=1,
+        backupCount=LOG_RETENTION_DAYS,
+        encoding="utf-8",
+    )
+    handler.namer = _gzip_namer
+    handler.rotator = _gzip_rotator
+    formatter = logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+    handler.setFormatter(formatter)
+    stream = logging.StreamHandler()
+    stream.setFormatter(formatter)
+    logger.setLevel(logging.INFO)
+    logger.addHandler(handler)
+    logger.addHandler(stream)
+    logger.propagate = False
+    logger._sigen_configured = True  # type: ignore[attr-defined]
+    logger.info(f"Logging initialized ({log_file.name}, daily gzip, {LOG_RETENTION_DAYS}-day retention)")
     return logger
 
 
@@ -620,6 +549,9 @@ CREATE INDEX IF NOT EXISTS idx_aggregation_runs_ts ON aggregation_runs(run_times
 async def init_db():
     DATA_DIR.mkdir(exist_ok=True)
     async with aiosqlite.connect(DB_FILE) as db:
+        await db.execute("PRAGMA journal_mode=WAL")
+        await db.execute("PRAGMA synchronous=NORMAL")
+        await db.execute("PRAGMA busy_timeout=5000")
         await db.executescript(DB_SCHEMA)
         # Migration for added columns (idempotent)
         try:
@@ -635,6 +567,7 @@ async def init_db():
         try:
             await db.execute("CREATE TABLE IF NOT EXISTS power_agg (timestamp TEXT NOT NULL, resolution_sec INTEGER NOT NULL, pv_power REAL, battery_power REAL, grid_power REAL, load_power REAL, soc REAL, grid_status INTEGER, PRIMARY KEY (timestamp, resolution_sec))")
             await db.execute("CREATE INDEX IF NOT EXISTS idx_power_agg_ts_res ON power_agg(timestamp, resolution_sec)")
+            await db.execute("CREATE INDEX IF NOT EXISTS idx_power_agg_res_ts ON power_agg(resolution_sec, timestamp)")
             await db.commit()
         except Exception:
             pass
@@ -645,6 +578,7 @@ async def insert_reading(reading: Reading):
     if not reading:
         return
     async with aiosqlite.connect(DB_FILE) as db:
+        await db.execute("PRAGMA busy_timeout=5000")
         await db.execute(
             """
             INSERT INTO measurements (timestamp, soc, pv_power, battery_power, grid_power, load_power, grid_status, battery_max_charge_power, battery_max_discharge_power)
@@ -741,6 +675,39 @@ def compute_energy_kwh(rows: List[Dict], power_key: str) -> float:
         # Trapezoid
         total += ((p0 + p1) / 2.0) * dt_h
     return round(total, 3)
+
+
+def _day_energy_from_rows(rows: List[tuple]) -> Optional[Tuple[float, float, float, float, float]]:
+    """Trapezoid-integrate one day's raw samples. rows: (timestamp, pv, bat, grid, load)."""
+    if len(rows) < 2:
+        return None
+    parsed: List[Tuple[datetime, float, float, float, float]] = []
+    for r in rows:
+        try:
+            parsed.append((
+                _parse_stored_ts(r[0]),
+                r[1] or 0.0,
+                r[2] or 0.0,
+                r[3] or 0.0,
+                r[4] or 0.0,
+            ))
+        except Exception:
+            continue
+    if len(parsed) < 2:
+        return None
+    pv = load = bat_d = g_i = g_e = 0.0
+    for i in range(1, len(parsed)):
+        dt_h = max(0.0, (parsed[i][0] - parsed[i - 1][0]).total_seconds() / 3600.0)
+        p0, p1 = parsed[i - 1][1], parsed[i][1]
+        b0, b1 = parsed[i - 1][2], parsed[i][2]
+        g0, g1 = parsed[i - 1][3], parsed[i][3]
+        l0, l1 = parsed[i - 1][4], parsed[i][4]
+        pv += ((p0 + p1) / 2.0) * dt_h
+        load += ((l0 + l1) / 2.0) * dt_h
+        bat_d += max(0.0, -((b0 + b1) / 2.0)) * dt_h
+        g_i += max(0.0, ((g0 + g1) / 2.0)) * dt_h
+        g_e += max(0.0, -((g0 + g1) / 2.0)) * dt_h
+    return (round(pv, 4), round(bat_d, 4), round(g_i, 4), round(g_e, 4), round(load, 4))
 
 
 def _downsample_rows(rows: List[Dict], bucket_seconds: int) -> List[Dict]:
@@ -1196,50 +1163,44 @@ async def stop_poller():
 
 
 async def aggregate_old_data() -> int:
-    """Update pre-aggregated data (daily + power_agg for composite charts) from raw.
-    CRITICAL: NEVER deletes, downsamples or overwrites any raw measurements data.
-    We ADD aggregated tables only so summaries are fast and long charts use coarse for old + full recent.
-    Always records the run. Obeys: add aggs, do not nuke/cut the input data.
-    """
+    """Incrementally refresh energy_daily + power_agg. Never touches raw measurements."""
     import time as _time
     start_ts = datetime.now(timezone.utc)
     start_perf = _time.perf_counter()
     rows_processed = 0
     aggs_touched = 0
-    status = 'success'
+    status = "success"
     error_message = None
-    cutoff = (start_ts - timedelta(days=1)).isoformat()  # informational only now
+    cutoff = (start_ts - timedelta(days=1)).isoformat()
 
     try:
         async with aiosqlite.connect(DB_FILE) as db:
-            # Full daily backfill (correct trapezoid). Cheap and guarantees week/month/year have numbers.
+            await db.execute("PRAGMA busy_timeout=5000")
             try:
-                await _update_daily_aggregates(db, None)
+                rows_processed += await _update_daily_aggregates(db, start_ts)
             except Exception as daily_err:
                 logger.warning(f"Daily update failed: {daily_err}")
-
-            # Build/store power aggs for older slices (for composite long charts).
-            # Does not touch raw.
             try:
-                touched = await _update_power_aggregates(db, start_ts)
-                aggs_touched = touched
+                power_rows, upserts = await _update_power_aggregates(db, start_ts)
+                rows_processed += power_rows
+                aggs_touched = upserts
             except Exception as pa_err:
                 logger.warning(f"Power agg update failed: {pa_err}")
-
-            await db.commit()
-
-            # For logging, count current power aggs as proxy
             try:
-                cur = await db.execute("SELECT COUNT(*) FROM power_agg")
-                aggs_touched = (await cur.fetchone() or (0,))[0]
+                await db.execute(
+                    "DELETE FROM aggregation_runs WHERE run_timestamp < ?",
+                    ((start_ts - timedelta(days=90)).isoformat(),),
+                )
             except Exception:
                 pass
-
-            rows_processed = 1  # marker that run touched aggs
-            logger.info(f"Maintenance: daily + power aggs updated (raw preserved, no deletes)")
-
+            await db.commit()
+            logger.info(
+                f"Maintenance: incremental daily+power_agg "
+                f"rows_read={rows_processed} upserts={aggs_touched} "
+                f"({_time.perf_counter() - start_perf:.3f}s, raw preserved)"
+            )
     except Exception as e:
-        status = 'error'
+        status = "error"
         error_message = str(e)
         logger.error(f"Aggregation run error: {e}")
 
@@ -1249,10 +1210,10 @@ async def aggregate_old_data() -> int:
             run_timestamp=start_ts.isoformat(),
             duration_seconds=round(duration, 3),
             rows_processed=rows_processed,
-            buckets_created=aggs_touched,  # repurposed to # power_agg rows after update
+            buckets_created=aggs_touched,
             status=status,
             error_message=error_message,
-            cutoff_time=cutoff
+            cutoff_time=cutoff,
         )
     except Exception as log_err:
         logger.error(f"Failed to log aggregation run: {log_err}")
@@ -1292,67 +1253,39 @@ async def _log_aggregation_run(
         await db.commit()
 
 
-async def _update_daily_aggregates(db: aiosqlite.Connection, since: datetime = None) -> None:
-    """Populate energy_daily using data with proper trapezoidal integration (never the broken *30/3600 approx).
-    since=None means full backfill over all available raw (ensures week/month/year summaries are populated).
-    Raw measurements input is NEVER cut or modified.
-    """
+async def _update_daily_aggregates(db: aiosqlite.Connection, now: datetime) -> int:
+    """Refresh energy_daily for today/yesterday and any missing historical dates. Returns raw rows read."""
+    rows_read = 0
     try:
-        where = ""
-        params = ()
-        if since is not None:
-            cutoff_str = since.isoformat()
-            where = "WHERE timestamp >= ?"
-            params = (cutoff_str,)
-        cur = await db.execute(
-            f"SELECT timestamp, pv_power, battery_power, grid_power, load_power FROM measurements {where} ORDER BY timestamp",
-            params
-        )
-        rows = await cur.fetchall()
-        if not rows:
-            return
-        from collections import defaultdict
-        by_day = defaultdict(list)
-        for r in rows:
-            try:
-                ts = r[0]
-                dt = _parse_stored_ts(ts)
-                day = dt.date().isoformat()
-                by_day[day].append({
-                    "timestamp": ts,
-                    "pv_power": r[1],
-                    "battery_power": r[2],
-                    "grid_power": r[3],
-                    "load_power": r[4],
-                })
-            except Exception:
+        today = now.astimezone(timezone.utc).date()
+        yesterday = today - timedelta(days=1)
+        cur = await db.execute("SELECT date FROM energy_daily")
+        existing = {row[0] for row in await cur.fetchall()}
+        cur = await db.execute("SELECT MIN(timestamp), MAX(timestamp) FROM measurements")
+        span = await cur.fetchone()
+        if not span or not span[0]:
+            return 0
+        min_d = _parse_stored_ts(span[0]).date()
+        dates_to_do = {today.isoformat(), yesterday.isoformat()}
+        d = min_d
+        while d < today:
+            ds = d.isoformat()
+            if ds not in existing:
+                dates_to_do.add(ds)
+            d += timedelta(days=1)
+        for ds in sorted(dates_to_do):
+            nxt = (datetime.fromisoformat(ds) + timedelta(days=1)).date().isoformat()
+            cur = await db.execute(
+                """SELECT timestamp, pv_power, battery_power, grid_power, load_power
+                   FROM measurements WHERE timestamp >= ? AND timestamp < ? ORDER BY timestamp""",
+                (ds, nxt),
+            )
+            day_rows = await cur.fetchall()
+            rows_read += len(day_rows)
+            energy = _day_energy_from_rows(day_rows)
+            if energy is None:
                 continue
-
-        for d, day_rows in by_day.items():
-            if len(day_rows) < 2:
-                # still record 0s if we want presence, but skip for now
-                continue
-            pv = compute_energy_kwh(day_rows, "pv_power")
-            load = compute_energy_kwh(day_rows, "load_power")
-
-            # signed flows (copy logic from get_summary for accuracy)
-            bat_discharge = 0.0
-            bat_charge = 0.0
-            grid_import = 0.0
-            grid_export = 0.0
-            for i in range(1, len(day_rows)):
-                t0 = _parse_stored_ts(day_rows[i-1]["timestamp"])
-                t1 = _parse_stored_ts(day_rows[i]["timestamp"])
-                dt_h = max(0.0, (t1 - t0).total_seconds() / 3600.0)
-                b0 = day_rows[i-1].get("battery_power") or 0.0
-                b1 = day_rows[i].get("battery_power") or 0.0
-                g0 = day_rows[i-1].get("grid_power") or 0.0
-                g1 = day_rows[i].get("grid_power") or 0.0
-                bat_discharge += max(0.0, -((b0 + b1) / 2.0)) * dt_h
-                bat_charge += max(0.0, ((b0 + b1) / 2.0)) * dt_h
-                grid_import += max(0.0, ((g0 + g1) / 2.0)) * dt_h
-                grid_export += max(0.0, -((g0 + g1) / 2.0)) * dt_h
-
+            pv, bat_d, g_i, g_e, load = energy
             await db.execute(
                 """INSERT INTO energy_daily (date, pv_energy_kwh, battery_discharge_kwh, grid_import_kwh, grid_export_kwh, load_energy_kwh)
                    VALUES (?,?,?,?,?,?)
@@ -1362,83 +1295,95 @@ async def _update_daily_aggregates(db: aiosqlite.Connection, since: datetime = N
                      grid_import_kwh=excluded.grid_import_kwh,
                      grid_export_kwh=excluded.grid_export_kwh,
                      load_energy_kwh=excluded.load_energy_kwh""",
-                (d, round(pv, 4), round(bat_discharge, 4), round(grid_import, 4), round(grid_export, 4), round(load, 4))
+                (ds, pv, bat_d, g_i, g_e, load),
             )
         await db.commit()
     except Exception as e:
         logger.warning(f"_update_daily_aggregates error: {e}")
+    return rows_read
 
 
-async def _update_power_aggregates(db: aiosqlite.Connection, start_ts: datetime) -> int:
-    """Populate power_agg with downsampled versions for older data only.
-    We keep ALL raw in measurements forever. power_agg is *additional* data source for composite long charts.
-    Resolutions: >14d -> 600s (10min), >7d -> 120s (2min).
-    Returns count of rows touched/inserted.
-    """
+def _bucket_power_rows(rows_in: List[tuple], res_sec: int) -> List[tuple]:
+    if not rows_in:
+        return []
+    from collections import defaultdict
+    buckets: Dict[int, list] = defaultdict(list)
+    for r in rows_in:
+        try:
+            ts = _parse_stored_ts(r[0])
+            key = int(ts.timestamp() // res_sec) * res_sec
+            buckets[key].append(r)
+        except Exception:
+            continue
+    out = []
+    for k in sorted(buckets):
+        g = buckets[k]
+        if not g:
+            continue
+
+        def av(idx: int):
+            vs = [x[idx] for x in g if x[idx] is not None]
+            return sum(vs) / len(vs) if vs else None
+
+        out.append((
+            g[0][0], res_sec,
+            av(1), av(2), av(3), av(4), av(5),
+            g[-1][6] if g[-1][6] is not None else None,
+        ))
+    return out
+
+
+async def _update_power_aggregates(db: aiosqlite.Connection, start_ts: datetime) -> Tuple[int, int]:
+    """Append newly-aged coarse buckets only. Returns (raw_rows_read, buckets_upserted)."""
+    rows_read = 0
     touched = 0
     try:
-        now = start_ts
-        # For all data, but we will only store the coarse for the old parts; recent always comes from raw in queries.
-        # To support future long history, downsample and store old.
-        cur = await db.execute(
-            "SELECT timestamp, pv_power, battery_power, grid_power, load_power, soc, grid_status FROM measurements ORDER BY timestamp"
-        )
-        rows = await cur.fetchall()
-        if not rows:
-            return 0
-        # Compute cutoffs
-        cutoff_14 = (now - timedelta(days=14)).isoformat()
-        cutoff_7 = (now - timedelta(days=7)).isoformat()
+        cutoff_14 = (start_ts - timedelta(days=14)).isoformat()
+        cutoff_7 = (start_ts - timedelta(days=7)).isoformat()
 
-        # Group for 10min on very old, 2min on medium old
-        from collections import defaultdict
-        def make_agg(rows_in, res_sec):
-            if not rows_in:
-                return []
-            buckets = defaultdict(list)
-            for r in rows_in:
-                try:
-                    ts = _parse_stored_ts(r[0])
-                    key = int(ts.timestamp() // res_sec) * res_sec
-                    buckets[key].append(r)
-                except Exception:
-                    continue
-            out = []
-            for k in sorted(buckets):
-                g = buckets[k]
-                if not g: continue
-                def av(idx):
-                    vs = [x[idx] for x in g if x[idx] is not None]
-                    return sum(vs)/len(vs) if vs else None
-                out.append((
-                    g[0][0],  # rep ts (first in bucket)
-                    res_sec,
-                    av(1), av(2), av(3), av(4), av(5), g[-1][6] if g[-1][6] is not None else None
-                ))
-            return out
-
-        very_old = [r for r in rows if r[0] < cutoff_14]
-        medium_old = [r for r in rows if cutoff_14 <= r[0] < cutoff_7]
-
-        inserts = []
-        inserts.extend(make_agg(very_old, 600))
-        inserts.extend(make_agg(medium_old, 120))
-
-        if inserts:
-            await db.executemany(
-                """INSERT INTO power_agg (timestamp, resolution_sec, pv_power, battery_power, grid_power, load_power, soc, grid_status)
-                   VALUES (?,?,?,?,?,?,?,?)
-                   ON CONFLICT(timestamp, resolution_sec) DO UPDATE SET
-                     pv_power=excluded.pv_power, battery_power=excluded.battery_power,
-                     grid_power=excluded.grid_power, load_power=excluded.load_power,
-                     soc=excluded.soc, grid_status=excluded.grid_status""",
-                inserts
+        async def _fill(res_sec: int, ts_from_min: str, ts_to: str) -> Tuple[int, int]:
+            cur = await db.execute(
+                "SELECT MAX(timestamp) FROM power_agg WHERE resolution_sec=?",
+                (res_sec,),
             )
-            touched = len(inserts)
-            logger.info(f"power_agg updated: {touched} coarse rows for old periods (raw untouched)")
+            max_ts = (await cur.fetchone() or (None,))[0]
+            ts_from = ts_from_min
+            if max_ts and max_ts > ts_from_min:
+                ts_from = max_ts
+            if ts_from >= ts_to:
+                return 0, 0
+            cur = await db.execute(
+                """SELECT timestamp, pv_power, battery_power, grid_power, load_power, soc, grid_status
+                   FROM measurements WHERE timestamp > ? AND timestamp < ? ORDER BY timestamp""",
+                (ts_from, ts_to),
+            )
+            chunk = await cur.fetchall()
+            inserts = _bucket_power_rows(chunk, res_sec)
+            if inserts:
+                await db.executemany(
+                    """INSERT INTO power_agg (timestamp, resolution_sec, pv_power, battery_power, grid_power, load_power, soc, grid_status)
+                       VALUES (?,?,?,?,?,?,?,?)
+                       ON CONFLICT(timestamp, resolution_sec) DO UPDATE SET
+                         pv_power=excluded.pv_power, battery_power=excluded.battery_power,
+                         grid_power=excluded.grid_power, load_power=excluded.load_power,
+                         soc=excluded.soc, grid_status=excluded.grid_status""",
+                    inserts,
+                )
+            return len(chunk), len(inserts)
+
+        r1, t1 = await _fill(600, "0000", cutoff_14)
+        r2, t2 = await _fill(120, cutoff_14, cutoff_7)
+        rows_read = r1 + r2
+        touched = t1 + t2
+        await db.execute(
+            "DELETE FROM power_agg WHERE resolution_sec=120 AND timestamp < ?",
+            (cutoff_14,),
+        )
+        if touched:
+            logger.info(f"power_agg incremental: read {rows_read} raw, upserted {touched} buckets (raw untouched)")
     except Exception as e:
         logger.warning(f"_update_power_aggregates error: {e}")
-    return touched
+    return rows_read, touched
 
 
 async def get_composite_readings(hours: int) -> List[Dict[str, Any]]:
@@ -3080,7 +3025,9 @@ if __name__ in {"__main__", "__mp_main__"}:
 
     # Run the NiceGUI app
     # Port and DB are resolved from env at import time (defaults keep prod behavior unchanged).
-    logger.info(f"UI starting on port {PORT} using DB {DB_FILE}")
+    if not getattr(logger, "_sigen_ui_started", False):
+        logger.info(f"UI starting on port {PORT} using DB {DB_FILE}")
+        logger._sigen_ui_started = True  # type: ignore[attr-defined]
     ui.run(
         title=APP_TITLE,
         dark=True,
