@@ -937,14 +937,40 @@ async def get_multi_period_summaries():
     return results
 
 
+CHART_FONT_FAMILY = "Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+CHART_GRID_COLOR = "rgba(148, 163, 184, 0.12)"
+CHART_TEXT_COLOR = "#cbd5e1"
+CHART_MUTED_COLOR = "#94a3b8"
+CHART_HOVER = dict(
+    bgcolor="#0f172a",
+    bordercolor="#334155",
+    font=dict(color="#f1f5f9", size=11, family=CHART_FONT_FAMILY),
+)
+
+
 def create_period_energy_chart(period_data, title: str = None):
     """Grouped bar chart for energy flows (PV, Battery, Grid). When called with subset data it auto-scales y to that subset.
     Used for the three side-by-side dashboard period charts.
     """
+    if title is None:
+        title = "Energy by Period (kWh)"
     if not period_data:
         fig = go.Figure()
-        fig.add_annotation(text="No data", x=0.5, y=0.5, showarrow=False)
-        fig.update_layout(height=220, margin=dict(t=25, b=5, l=30, r=5))
+        fig.add_annotation(
+            text="Loading energy data…",
+            x=0.5, y=0.5, xref="paper", yref="paper",
+            showarrow=False,
+            font=dict(color=CHART_MUTED_COLOR, size=12, family=CHART_FONT_FAMILY),
+        )
+        fig.update_layout(
+            title=dict(text=title, x=0.0, xanchor="left", font=dict(size=13, color="#e2e8f0", family=CHART_FONT_FAMILY)),
+            paper_bgcolor="rgba(0,0,0,0)",
+            plot_bgcolor="rgba(0,0,0,0)",
+            height=230,
+            margin=dict(t=36, b=10, l=36, r=8),
+            xaxis=dict(visible=False),
+            yaxis=dict(visible=False),
+        )
         return fig
 
     labels = [item[0] for item in period_data]
@@ -956,38 +982,55 @@ def create_period_energy_chart(period_data, title: str = None):
     fig = go.Figure()
 
     fig.add_trace(go.Bar(
-        x=labels, y=pv, name="☀️ PV", marker_color="#ffc107",
-        hovertemplate="PV: %{y:.2f} kWh<extra></extra>"
+        x=labels, y=pv, name="PV",
+        marker=dict(color="#f59e0b", cornerradius=4),
+        hovertemplate="PV: <b>%{y:.2f} kWh</b><extra></extra>",
     ))
     fig.add_trace(go.Bar(
-        x=labels, y=bat, name="🔋 Battery discharge", marker_color="#4caf50",
-        hovertemplate="Battery: %{y:.2f} kWh<extra></extra>"
+        x=labels, y=bat, name="Battery",
+        marker=dict(color="#10b981", cornerradius=4),
+        hovertemplate="Battery disch.: <b>%{y:.2f} kWh</b><extra></extra>",
     ))
     fig.add_trace(go.Bar(
-        x=labels, y=g_in, name="⬇️ Grid import", marker_color="#2196f3",
-        hovertemplate="Grid in: %{y:.2f} kWh<extra></extra>"
+        x=labels, y=g_in, name="Grid in",
+        marker=dict(color="#3b82f6", cornerradius=4),
+        hovertemplate="Grid import: <b>%{y:.2f} kWh</b><extra></extra>",
     ))
     fig.add_trace(go.Bar(
-        x=labels, y=g_out, name="⬆️ Grid export", marker_color="#ef4444",
-        hovertemplate="Grid out: %{y:.2f} kWh<extra></extra>"
+        x=labels, y=g_out, name="Grid out",
+        marker=dict(color="#f43f5e", cornerradius=4),
+        hovertemplate="Grid export: <b>%{y:.2f} kWh</b><extra></extra>",
     ))
 
-    if title is None:
-        title = "Energy by Period (kWh) — PV + Battery + Grid flows"
+    max_y = max(pv + bat + g_in + g_out + [0.0])
+    yaxis_cfg = dict(
+        gridcolor=CHART_GRID_COLOR,
+        tickfont=dict(size=10, color=CHART_MUTED_COLOR),
+        zerolinecolor=CHART_GRID_COLOR,
+        rangemode="tozero",
+    )
+    if max_y <= 0.0:
+        yaxis_cfg["range"] = [0, 1]
+
     fig.update_layout(
         barmode="group",
-        title=title,
+        title=dict(text=title, x=0.0, xanchor="left", font=dict(size=13, color="#e2e8f0", family=CHART_FONT_FAMILY)),
         yaxis_title="kWh",
-        paper_bgcolor="#1e1e1e",
-        plot_bgcolor="#1e1e1e",
-        font=dict(color="#ddd", size=9, family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"),
-        height=220,
-        margin=dict(t=22, b=2, l=30, r=5),
-        legend=dict(orientation="h", y=-0.22, x=0.5, xanchor="center", font=dict(size=8)),
-        bargap=0.2,
-        xaxis=dict(gridcolor="#333", tickfont=dict(size=8)),
-        yaxis=dict(gridcolor="#333", tickfont=dict(size=8)),
-        hoverlabel=dict(bgcolor="#1f2937", bordercolor="#374151", font=dict(color="#e5e7eb", size=10))
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(color=CHART_TEXT_COLOR, size=10, family=CHART_FONT_FAMILY),
+        height=230,
+        margin=dict(t=36, b=34, l=42, r=8),
+        legend=dict(
+            orientation="h", y=-0.22, x=0.5, xanchor="center",
+            font=dict(size=10, color=CHART_MUTED_COLOR),
+            bgcolor="rgba(0,0,0,0)",
+        ),
+        bargap=0.22,
+        bargroupgap=0.08,
+        xaxis=dict(gridcolor="rgba(0,0,0,0)", tickfont=dict(size=10, color=CHART_TEXT_COLOR), linecolor=CHART_GRID_COLOR),
+        yaxis=yaxis_cfg,
+        hoverlabel=CHART_HOVER,
     )
     return fig
 
@@ -1029,18 +1072,22 @@ async def refresh_period_energy_chart():
         pass  # guard against DB issues or UI teardown
 
 
+_active_charts_loader = None
+_active_smoothing_updater = None
+
+
 async def charts_auto_tick():
     """Root-level auto refresh tick for Charts page. Created at startup so its parent slot is never deleted on nav.
     Uses on_charts guard + enabled/interval checks. Strong try to survive stale UI.
     """
-    global last_chart_refresh_time, current_range, auto_status, on_charts
-    if not on_charts:
+    global last_chart_refresh_time, current_range, auto_status, on_charts, _active_charts_loader
+    if not on_charts or _active_charts_loader is None:
         return
     now = time.monotonic()
     if charts_auto_refresh_enabled and (now - last_chart_refresh_time >= chart_refresh_interval):
         last_chart_refresh_time = now
         try:
-            await load_and_render(current_range.get("hours", 1), from_auto=True)
+            await _active_charts_loader(current_range.get("hours", 1), from_auto=True)
             if auto_status and charts_auto_refresh_enabled:
                 auto_status.set_text(f"Auto-refreshing every {chart_refresh_interval}s • updated {get_local_now().strftime('%H:%M:%S')}")
         except Exception:
@@ -1052,19 +1099,19 @@ def _run_deferred_inits():
     This timer is created at startup so its parent slot is never deleted.
     Flags are set in show_* after building UI.
     """
-    global _charts_defer_pending, _smoothing_defer_pending, _summary_defer_pending, _pending_summary_load
+    global _charts_defer_pending, _smoothing_defer_pending, _summary_defer_pending, _pending_summary_load, _active_smoothing_updater
     if _charts_defer_pending:
         _charts_defer_pending = False
-        if on_charts:
+        if on_dashboard:
             try:
                 asyncio.create_task(refresh_period_energy_chart())
             except Exception:
                 pass
     if _smoothing_defer_pending:
         _smoothing_defer_pending = False
-        if on_charts:
+        if on_charts and _active_smoothing_updater is not None:
             try:
-                update_smoothing_buttons(smoothing)
+                _active_smoothing_updater(smoothing)
             except Exception:
                 pass
     if _summary_defer_pending:
@@ -1568,187 +1615,208 @@ def format_kw(val: Optional[float]) -> str:
 
 
 def create_sankey_figure(pv: float, battery: float, grid: float, load: float) -> go.Figure:
-    """Create energy flow visualization from (smoothed) power values (kW).
-    Values passed in are typically the mean of the last 3 readings to reduce noise.
+    """Create horizontal energy flow bar chart from (smoothed) power values (kW).
+    Values passed in are typically the mean of the last 3 readings to reduce jitter.
     """
-    # Normalize flows (positive only)
-    pv_p = max(0, pv or 0)
-    bat_d = max(0, -(battery or 0))   # discharge
-    bat_c = max(0, battery or 0)      # charge
-    grid_i = max(0, grid or 0)        # import
-    grid_e = max(0, -(grid or 0))     # export
-    load_p = max(0, load or 0)
-
-    # Simple flow model
-    # Sources: PV, Battery(disch), Grid(import)
-    # Targets: Load, Battery(ch), Grid(export)
-
-    # (Sankey body removed - using clear bar flow below) 
     pv = pv or 0.0
     battery = battery or 0.0
     grid = grid or 0.0
     load = load or 0.0
 
-    fig = go.Figure()
-    y_pos = [3, 2, 1, 0]
-    base_names = ["PV", "Battery", "House Load", "Grid"]
-    vals = [pv, battery, load, grid]
-    cols = ["#ffc107", "#4caf50", "#ff5722", "#2196f3"]
-    max_abs = max(1.0, max((abs(v) for v in vals), default=1))
-
-    display_names = list(base_names)
-    # Differentiate battery charge vs discharge
+    bat_label = "Battery"
+    bat_color = "#64748b"
     if battery > 0.005:
-        display_names[1] = "Battery (ch)"
-        cols[1] = "#67e8f9"  # cyan for charging
+        bat_label = "Battery (ch)"
+        bat_color = "#06b6d4"  # cyan for charging
     elif battery < -0.005:
-        display_names[1] = "Battery (dis)"
-        cols[1] = "#4ade80"  # green for discharging
+        bat_label = "Battery (dis)"
+        bat_color = "#10b981"  # emerald for discharging
 
-    for idx, (name, val, y, col) in enumerate(zip(display_names, vals, y_pos, cols)):
-        if abs(val) < 0.005:
-            t = "0.00 kW"
-        else:
-            t = f"{val:.2f} kW"
-        fig.add_trace(go.Bar(
-            x=[abs(val)],
-            y=[y],
-            orientation="h",
-            marker_color=col,
-            name=name,
-            text=[t],
-            textposition="outside",
-            textfont=dict(size=15, color="#ddd"),
-        ))
+    grid_label = "Grid"
+    grid_color = "#3b82f6"
+    if grid > 0.005:
+        grid_label = "Grid (imp)"
+        grid_color = "#3b82f6"  # blue for import
+    elif grid < -0.005:
+        grid_label = "Grid (exp)"
+        grid_color = "#8b5cf6"  # violet for export
 
-    # Use annotations for y labels with explicit gap from the vertical axis
-    for name, y in zip(display_names, y_pos):
-        fig.add_annotation(
-            x=-0.22 * max_abs,
-            y=y,
-            text=name,
-            xanchor="right",
-            yanchor="middle",
-            showarrow=False,
-            font=dict(color="#ddd", size=15, family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"),
-        )
+    display_names = ["PV", bat_label, "House Load", grid_label]
+    vals = [pv, battery, load, grid]
+    cols = ["#f59e0b", bat_color, "#f97316", grid_color]
+    max_abs = max(1.0, max((abs(v) for v in vals), default=1.0))
+
+    # Reverse order so PV is at top, Grid at bottom
+    names_rev = list(reversed(display_names))
+    vals_rev = list(reversed(vals))
+    cols_rev = list(reversed(cols))
+    texts_rev = [("0.00 kW" if abs(v) < 0.005 else f"{v:.2f} kW") for v in vals_rev]
+
+    fig = go.Figure(go.Bar(
+        x=[abs(v) for v in vals_rev],
+        y=names_rev,
+        orientation="h",
+        marker=dict(color=cols_rev, cornerradius=6, line=dict(width=0)),
+        text=texts_rev,
+        textposition="outside",
+        cliponaxis=False,
+        textfont=dict(size=13, color="#e2e8f0", family=CHART_FONT_FAMILY),
+        hovertemplate="%{y}: <b>%{text}</b><extra></extra>",
+    ))
 
     fig.update_layout(
-        title="Energy Flow (mean of last 3 readings, kW) — arrows indicate typical direction",
-        barmode="overlay",
-        xaxis=dict(title="|kW|", range=[-0.28 * max_abs, max_abs * 1.35], showgrid=True, gridcolor="#333", zeroline=True, zerolinecolor="#444"),
-        yaxis=dict(showticklabels=False, autorange="reversed"),
-        height=260,
-        paper_bgcolor="#1e1e1e",
-        plot_bgcolor="#1e1e1e",
-        font=dict(color="#ddd", size=12, family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"),
+        xaxis=dict(
+            title=dict(text="Power |kW|", font=dict(size=11, color=CHART_MUTED_COLOR)),
+            range=[0, max_abs * 1.24],
+            showgrid=True,
+            gridcolor=CHART_GRID_COLOR,
+            zeroline=True,
+            zerolinecolor="rgba(148, 163, 184, 0.28)",
+            tickfont=dict(size=11, color=CHART_MUTED_COLOR),
+        ),
+        yaxis=dict(
+            automargin=True,
+            tickfont=dict(size=13, color="#e2e8f0", family=CHART_FONT_FAMILY),
+            ticksuffix="   ",
+            showgrid=False,
+        ),
+        height=230,
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(color=CHART_TEXT_COLOR, size=12, family=CHART_FONT_FAMILY),
         showlegend=False,
-        margin=dict(l=180, r=20, t=30, b=15),
+        bargap=0.32,
+        margin=dict(l=16, r=56, t=8, b=36),
+        hoverlabel=CHART_HOVER,
     )
     return fig
-    source = []
-    target = []
-    value = []
-    color = []
 
-    # PV contributions
-    if pv_p > 0.01:
-        source.append(0)
-        target.append(3)  # to load
-        value.append(pv_p)
-        color.append("rgba(255, 193, 7, 0.8)")
-
-        remaining_pv = pv_p
-        if bat_c > 0.01 and remaining_pv > 0:
-            v = min(remaining_pv, bat_c)
-            source.append(0)
-            target.append(4)
-            value.append(v)
-            remaining_pv -= v
-            color.append("rgba(76, 175, 80, 0.6)")
-        if grid_e > 0.01 and remaining_pv > 0:
-            v = min(remaining_pv, grid_e)
-            source.append(0)
-            target.append(5)
-            value.append(v)
-            color.append("rgba(33, 150, 243, 0.6)")
-
-    # Battery discharge
-    if bat_d > 0.01:
-        source.append(1)
-        target.append(3)
-        value.append(bat_d)
-        color.append("rgba(76, 175, 80, 0.8)")
-
-    # Grid import
-    if grid_i > 0.01:
-        source.append(2)
-        target.append(3)
-        value.append(grid_i)
-        color.append("rgba(33, 150, 243, 0.8)")
 
 def make_soc_gauge(soc_val: float) -> go.Figure:
     capacity = get_battery_capacity_kwh()
-    soc = soc_val or 0
+    soc = max(0.0, min(100.0, float(soc_val or 0)))
     kwh = soc * capacity / 100.0
+
+    if soc < 20:
+        bar_color = "#ef4444"
+    elif soc < 50:
+        bar_color = "#f59e0b"
+    else:
+        bar_color = "#10b981"
 
     fig = go.Figure(go.Indicator(
         mode="gauge",
         value=soc,
         gauge={
-            'axis': {'range': [0, 100], 'tickcolor': "#888"},
-            'bar': {'color': "#00bcd4"},
-            'steps': [
-                {'range': [0, 20], 'color': "#f66"},
-                {'range': [20, 50], 'color': "#fa0"},
-                {'range': [50, 100], 'color': "#4caf50"},
+            "axis": {
+                "range": [0, 100],
+                "tickwidth": 1,
+                "tickcolor": "#475569",
+                "tickfont": {"size": 10, "color": CHART_MUTED_COLOR},
+                "dtick": 20,
+            },
+            "bar": {"color": bar_color, "thickness": 0.72},
+            "bgcolor": "rgba(148, 163, 184, 0.12)",
+            "borderwidth": 0,
+            "steps": [
+                {"range": [0, 20], "color": "rgba(239, 68, 68, 0.14)"},
+                {"range": [20, 50], "color": "rgba(245, 158, 11, 0.12)"},
+                {"range": [50, 100], "color": "rgba(16, 185, 129, 0.10)"},
             ],
-            'threshold': {'line': {'color': "white", 'width': 2}, 'thickness': 0.8, 'value': soc}
+            "threshold": {
+                "line": {"color": "#f8fafc", "width": 2.5},
+                "thickness": 0.85,
+                "value": soc,
+            },
         },
-        # No title here to avoid clipping; the section header provides context
     ))
 
-    # kWh smaller on top, percent bigger at bottom (same order as before)
+    # kWh smaller on top, percent larger & bolder below (per visual hierarchy requirement)
     fig.add_annotation(
-        x=0.5, y=0.28,
+        x=0.5, y=0.31,
         text=f"{kwh:.1f} kWh",
-        font=dict(size=18, color="#fff", family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"),
+        font=dict(size=15, color="#94a3b8", family=CHART_FONT_FAMILY),
         showarrow=False,
         xanchor="center",
-        yanchor="middle"
+        yanchor="middle",
     )
     fig.add_annotation(
-        x=0.5, y=0.08,
-        text=f"{soc:.1f}%",
-        font=dict(size=26, color="#ddd", family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"),
+        x=0.5, y=0.10,
+        text=f"<b>{soc:.1f}%</b>",
+        font=dict(size=30, color="#f8fafc", family=CHART_FONT_FAMILY),
         showarrow=False,
         xanchor="center",
-        yanchor="middle"
+        yanchor="middle",
     )
 
-    fig.update_layout(paper_bgcolor="#1e1e1e", font={'color': "#ddd", 'family': "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"}, height=220, margin=dict(t=30, b=10, l=10, r=10))
+    fig.update_layout(
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font={"color": CHART_TEXT_COLOR, "family": CHART_FONT_FAMILY},
+        height=215,
+        margin=dict(t=24, b=8, l=24, r=24),
+    )
     return fig
 
 
 def make_mix_donut(pv_p, bat_p, grid_p, load_p) -> go.Figure:
-    load = max(0.01, load_p or 0)
-    pv_c = max(0, min(pv_p or 0, load))
-    bat_c = max(0, min( -(bat_p or 0), load - pv_c))
-    grid_c = max(0, load - pv_c - bat_c)
+    raw_load = max(0.0, float(load_p or 0))
+    load = max(0.01, raw_load)
+    pv_c = max(0.0, min(float(pv_p or 0), load))
+    bat_c = max(0.0, min(-float(bat_p or 0), load - pv_c))
+    grid_c = max(0.0, load - pv_c - bat_c)
     vals = [pv_c, bat_c, grid_c]
     labels = ["PV direct", "Battery discharge", "Grid import"]
-    colors = ["#ffc107", "#4caf50", "#2196f3"]
-    if sum(vals) < 0.01:
-        vals = [0, 0, 100]
-    fig = go.Figure(go.Pie(labels=labels, values=vals, hole=.55, marker=dict(colors=colors)))
+    colors = ["#f59e0b", "#10b981", "#3b82f6"]
+    total = sum(vals)
+    if total < 0.01:
+        vals = [0.0, 0.0, 1.0]
+        total = 1.0
+
+    # Hide 0% slice labels to prevent overlapping leader lines at top of donut
+    pct_texts = [f"{(v / total * 100):.0f}%" if (v / total * 100) >= 4.0 else "" for v in vals]
+
+    fig = go.Figure(go.Pie(
+        labels=labels,
+        values=vals,
+        hole=0.66,
+        marker=dict(colors=colors, line=dict(color="#111827", width=2)),
+        text=pct_texts,
+        textinfo="text",
+        textposition="inside",
+        textfont=dict(size=12, color="#f8fafc", family=CHART_FONT_FAMILY),
+        hovertemplate="%{label}: <b>%{percent}</b> (%{value:.2f} kW)<extra></extra>",
+        sort=False,
+    ))
+    fig.add_annotation(
+        x=0.5, y=0.55,
+        text=f"<b>{raw_load:.2f} kW</b>",
+        font=dict(size=17, color="#f8fafc", family=CHART_FONT_FAMILY),
+        showarrow=False,
+        xanchor="center",
+        yanchor="middle",
+    )
+    fig.add_annotation(
+        x=0.5, y=0.40,
+        text="Load",
+        font=dict(size=11, color=CHART_MUTED_COLOR, family=CHART_FONT_FAMILY),
+        showarrow=False,
+        xanchor="center",
+        yanchor="middle",
+    )
     fig.update_layout(
-        title="Load Supply Mix (current)",
-        paper_bgcolor="#1e1e1e",
-        font={'color': "#ddd", 'size': 11, 'family': "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"},
-        height=220,
-        margin=dict(t=30, b=10, l=10, r=10),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font={"color": CHART_TEXT_COLOR, "size": 11, "family": CHART_FONT_FAMILY},
+        height=215,
+        margin=dict(t=12, b=36, l=12, r=12),
         showlegend=True,
-        legend=dict(orientation="h", y=-0.1)
+        legend=dict(
+            orientation="h", y=-0.08, x=0.5, xanchor="center",
+            font=dict(size=11, color=CHART_TEXT_COLOR),
+            bgcolor="rgba(0,0,0,0)",
+        ),
+        hoverlabel=CHART_HOVER,
     )
     return fig
 
@@ -1756,7 +1824,21 @@ def make_mix_donut(pv_p, bat_p, grid_p, load_p) -> go.Figure:
 def create_power_chart(rows: List[Dict], title: str = "Power over time", visible: dict = None) -> go.Figure:
     if not rows:
         fig = go.Figure()
-        fig.add_annotation(text="No data", x=0.5, y=0.5, showarrow=False)
+        fig.add_annotation(
+            text="No data available for this range",
+            x=0.5, y=0.5, xref="paper", yref="paper",
+            showarrow=False,
+            font=dict(color=CHART_MUTED_COLOR, size=13, family=CHART_FONT_FAMILY),
+        )
+        fig.update_layout(
+            title=dict(text=title, x=0.0, xanchor="left", font=dict(size=15, color="#f1f5f9", family=CHART_FONT_FAMILY)),
+            paper_bgcolor="rgba(0,0,0,0)",
+            plot_bgcolor="rgba(0,0,0,0)",
+            height=340,
+            margin=dict(l=24, r=16, t=44, b=16),
+            xaxis=dict(visible=False),
+            yaxis=dict(visible=False),
+        )
         return fig
 
     if visible is None:
@@ -1774,59 +1856,78 @@ def create_power_chart(rows: List[Dict], title: str = "Power over time", visible
     def vis(name):
         return True if visible.get(name, True) else "legendonly"
 
-    fig.add_trace(go.Scatter(x=ts, y=pv, name="PV", line=dict(color="#ffc107", width=2), visible=vis("PV"), hovertemplate="%{y:.3f}<extra></extra>"))
-    fig.add_trace(go.Scatter(x=ts, y=bat, name="Battery", line=dict(color="#4caf50", width=2), visible=vis("Battery"), hovertemplate="%{y:.3f}<extra></extra>"))
-    fig.add_trace(go.Scatter(x=ts, y=grid, name="Grid", line=dict(color="#2196f3", width=2), visible=vis("Grid"), hovertemplate="%{y:.3f}<extra></extra>"))
-    fig.add_trace(go.Scatter(x=ts, y=load, name="Load", line=dict(color="#ff5722", width=2), visible=vis("Load"), hovertemplate="%{y:.3f}<extra></extra>"))
+    fig.add_trace(go.Scatter(x=ts, y=pv, name="PV", line=dict(color="#f59e0b", width=2.2), visible=vis("PV"), hovertemplate="PV: %{y:.3f} kW<extra></extra>"))
+    fig.add_trace(go.Scatter(x=ts, y=bat, name="Battery", line=dict(color="#10b981", width=2.2), visible=vis("Battery"), hovertemplate="Battery: %{y:.3f} kW<extra></extra>"))
+    fig.add_trace(go.Scatter(x=ts, y=grid, name="Grid", line=dict(color="#38bdf8", width=2.2), visible=vis("Grid"), hovertemplate="Grid: %{y:.3f} kW<extra></extra>"))
+    fig.add_trace(go.Scatter(x=ts, y=load, name="Load", line=dict(color="#fb923c", width=2.2), visible=vis("Load"), hovertemplate="Load: %{y:.3f} kW<extra></extra>"))
 
     fig.update_layout(
-        title=title,
-        xaxis_title="Time",
+        title=dict(text=title, x=0.0, xanchor="left", font=dict(size=15, color="#f1f5f9", family=CHART_FONT_FAMILY)),
+        xaxis_title="",
         yaxis_title="Power (kW)",
         hovermode="x unified",
-        paper_bgcolor="#1e1e1e",
-        plot_bgcolor="#1e1e1e",
-        font=dict(color="#ddd"),
-        legend=dict(orientation="h", y=1.1),
-        height=420,
-        margin=dict(l=50, r=20, t=50, b=40),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(color=CHART_TEXT_COLOR, family=CHART_FONT_FAMILY),
+        legend=dict(orientation="h", y=1.12, x=1.0, xanchor="right", bgcolor="rgba(0,0,0,0)"),
+        height=400,
+        margin=dict(l=52, r=16, t=48, b=32),
+        hoverlabel=CHART_HOVER,
     )
-    fig.update_xaxes(gridcolor="#333")
-    fig.update_yaxes(gridcolor="#333")
+    fig.update_xaxes(gridcolor=CHART_GRID_COLOR, zerolinecolor=CHART_GRID_COLOR, tickfont=dict(color=CHART_MUTED_COLOR))
+    fig.update_yaxes(gridcolor=CHART_GRID_COLOR, zerolinecolor="rgba(148, 163, 184, 0.25)", tickfont=dict(color=CHART_MUTED_COLOR))
     return fig
 
 
 def create_soc_chart(rows: List[Dict]) -> go.Figure:
     if not rows:
         fig = go.Figure()
-        fig.add_annotation(text="No data", x=0.5, y=0.5)
+        fig.add_annotation(
+            text="No data available for this range",
+            x=0.5, y=0.5, xref="paper", yref="paper",
+            showarrow=False,
+            font=dict(color=CHART_MUTED_COLOR, size=13, family=CHART_FONT_FAMILY),
+        )
+        fig.update_layout(
+            title=dict(text="Battery SOC", x=0.0, xanchor="left", font=dict(size=15, color="#f1f5f9", family=CHART_FONT_FAMILY)),
+            paper_bgcolor="rgba(0,0,0,0)",
+            plot_bgcolor="rgba(0,0,0,0)",
+            height=260,
+            margin=dict(l=24, r=16, t=42, b=16),
+            xaxis=dict(visible=False),
+            yaxis=dict(visible=False),
+        )
         return fig
 
     ts = [_parse_stored_ts(r["timestamp"]).astimezone() for r in rows]
     soc = [r.get("soc") or 0 for r in rows]
+    mode = "lines+markers" if len(rows) <= 120 else "lines"
 
     fig = go.Figure()
     fig.add_trace(go.Scatter(
         x=ts, y=soc, name="SOC",
-        line=dict(color="#00bcd4", width=3),
-        mode="lines+markers",
-        marker=dict(size=4, color="#00bcd4"),
-        hovertemplate="%{y:.1f}%<extra></extra>"
+        line=dict(color="#06b6d4", width=2.5),
+        fill="tozeroy",
+        fillcolor="rgba(6, 182, 212, 0.12)",
+        mode=mode,
+        marker=dict(size=4, color="#22d3ee"),
+        hovertemplate="SOC: <b>%{y:.1f}%</b><extra></extra>",
     ))
-    # subtle reference lines
-    fig.add_hline(y=50, line_dash="dot", line_color="#555", annotation_text="50%", annotation_position="top left")
-    fig.add_hline(y=20, line_dash="dot", line_color="#f66", annotation_text="Low", annotation_position="top left")
+    fig.add_hline(y=50, line_dash="dot", line_color="rgba(148, 163, 184, 0.35)", annotation_text="50%", annotation_position="top left", annotation_font_color=CHART_MUTED_COLOR)
+    fig.add_hline(y=20, line_dash="dot", line_color="rgba(239, 68, 68, 0.55)", annotation_text="Low 20%", annotation_position="top left", annotation_font_color="#f87171")
     fig.update_layout(
-        title="Battery SOC",
+        title=dict(text="Battery SOC", x=0.0, xanchor="left", font=dict(size=15, color="#f1f5f9", family=CHART_FONT_FAMILY)),
         yaxis=dict(range=[0, 105], title="%"),
-        paper_bgcolor="#1e1e1e",
-        plot_bgcolor="#1e1e1e",
-        font=dict(color="#ddd"),
-        height=320,
-        margin=dict(l=40, r=20, t=40, b=30),
+        hovermode="x unified",
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(color=CHART_TEXT_COLOR, family=CHART_FONT_FAMILY),
+        height=300,
+        margin=dict(l=44, r=16, t=42, b=28),
+        hoverlabel=CHART_HOVER,
     )
-    fig.update_xaxes(gridcolor="#333")
-    fig.update_yaxes(gridcolor="#333")
+    fig.update_xaxes(gridcolor=CHART_GRID_COLOR, tickfont=dict(color=CHART_MUTED_COLOR))
+    fig.update_yaxes(gridcolor=CHART_GRID_COLOR, tickfont=dict(color=CHART_MUTED_COLOR))
     return fig
 
 
@@ -1836,11 +1937,14 @@ def create_soc_chart(rows: List[Dict]) -> go.Figure:
 
 # Global UI state references (for live updates)
 live_cards: Dict[str, Any] = {}
+live_sublabels: Dict[str, Any] = {}
 live_sankey = None
 live_last_update = None
 main_content = None
 live_gauge = None
 live_mix = None
+live_bat_max_disch = None
+live_bat_max_ch = None
 period_energy_chart1 = period_energy_chart2 = period_energy_chart3 = None
 recent_flow_values = deque(maxlen=3)  # last 3 (pv, battery, grid, load) for smoothing Energy Flow
 on_dashboard = False  # guard for live updates to avoid deleted element warnings
@@ -1862,82 +1966,112 @@ smoothing = 0
 power_visible = {"PV": True, "Battery": True, "Grid": True, "Load": True}
 
 sidebar_drawer = None  # populated by build_sidebar; used for mobile toggle
+nav_buttons: Dict[str, Any] = {}
+active_nav: str = "dashboard"
+
+
+def _set_active_nav(name: str):
+    """Highlight the active sidebar navigation item."""
+    global active_nav
+    active_nav = name
+    for key, btn in list(nav_buttons.items()):
+        try:
+            if key == name:
+                btn.classes(add="sigen-nav-active", remove="sigen-nav-idle")
+            else:
+                btn.classes(add="sigen-nav-idle", remove="sigen-nav-active")
+        except Exception:
+            pass
 
 
 def build_sidebar():
-    """Build left nav drawer. Exposed via global sidebar_drawer so a top-level toggle can open it on mobile.
-    Uses Quasar props (breakpoint + show-if-above) so drawer is persistently open/visible on desktop (>=~1024px)
-    and closed/overlay on narrow mobile (starts value=False). Hamburger toggle works for mobile to open from closed. Desktop nav buttons are in-viewport without needing click.
+    """Build left nav drawer with responsive Quasar breakpoint (<1024 starts collapsed on mobile,
+    >=1024 stays docked open on desktop). Detaches server-side model-value sync so desktop and
+    mobile clients never overwrite each other's drawer state in NiceGUI script mode.
     """
-    global sidebar_drawer
-    # Start open so desktop shows it immediately; Quasar breakpoint + show-if-above will hide on narrow <1024.
-    # We only force-close via JS on actual mobile nav (never on desktop).
+    global sidebar_drawer, nav_buttons
+    nav_buttons = {}
     sidebar_drawer = (
-        ui.left_drawer(top_corner=True, bottom_corner=True, value=True)
-        .props('breakpoint=1024 show-if-above')
-        .style('background-color: #111827; border-right: 1px solid #374151')
+        ui.left_drawer(top_corner=True, bottom_corner=True, value=False)
+        .props(':breakpoint=1024 show-if-above :width=244')
+        .classes('sigen-drawer')
     )
-    sidebar_drawer.props('data-drawer-open="true"')
+    # Critical: remove forced model-value and server-side update listener so Quasar
+    # evaluates `show-if-above` per-client on every page load (closed on mobile <1024px,
+    # open on desktop >=1024px) without desktop state bleeding into mobile clients.
+    sidebar_drawer._props.pop("model-value", None)
+    for lid, listener in list(sidebar_drawer._event_listeners.items()):
+        if getattr(listener, "type", "") in ("update:modelValue", "update:model-value"):
+            sidebar_drawer._event_listeners.pop(lid, None)
+
+    drawer_id = sidebar_drawer.id
     with sidebar_drawer:
-        ui.label("SigenStor").classes("text-2xl font-bold q-pa-md text-white")
-        ui.separator()
+        with ui.column().classes("w-full h-full justify-between py-4 px-3 gap-0"):
+            with ui.column().classes("w-full gap-1"):
+                # Brand block
+                with ui.row().classes("w-full items-center gap-3 px-2.5 pt-1 pb-4"):
+                    with ui.element("div").classes(
+                        "w-9 h-9 rounded-xl flex items-center justify-center flex-none "
+                        "bg-gradient-to-br from-sky-500/25 to-emerald-500/25 border border-sky-400/30"
+                    ):
+                        ui.icon("bolt").classes("text-xl text-sky-400")
+                    with ui.column().classes("gap-0 leading-tight"):
+                        ui.label("SigenStor").classes("text-lg font-bold tracking-tight text-slate-50 leading-tight")
+                        ui.label("Energy Monitor").classes("text-[11px] font-medium text-slate-400 leading-tight")
 
-        nav_items = [
-            ("Dashboard", "dashboard", "dashboard"),
-            ("Charts", "charts", "show_chart"),
-            ("Summary", "summary", "summarize"),
-            ("Raw Data", "raw", "table_chart"),
-            ("Maintenance", "maintenance", "build"),
-            ("Settings", "settings", "settings"),
-        ]
+                ui.element("div").classes("w-full h-px bg-slate-800/90 mb-3")
 
-        async def async_nav_handler(name: str):
-            try:
-                if name == "dashboard":
-                    show_dashboard()
-                elif name == "charts":
-                    await show_charts()
-                elif name == "summary":
-                    await show_summary()
-                elif name == "raw":
-                    await show_raw_data()
-                elif name == "maintenance":
-                    await show_maintenance()
-                elif name == "settings":
-                    show_settings()
-            except Exception as nav_err:
-                # Guard against client deleted / stale element during rapid nav (NiceGUI known issue)
-                logger.debug(f"nav handler ignored error for {name}: {nav_err}")
+                nav_items = [
+                    ("Dashboard", "dashboard", "space_dashboard"),
+                    ("Charts", "charts", "show_chart"),
+                    ("Summary", "summary", "summarize"),
+                    ("Raw Data", "raw", "table_chart"),
+                    ("Maintenance", "maintenance", "build"),
+                    ("Settings", "settings", "settings"),
+                ]
 
-            # IMPORTANT: do NOT force-close here for desktop. The JS click handler below
-            # only closes when window.innerWidth < 1024 (mobile). Desktop keeps the
-            # persistent sidebar (show-if-above + breakpoint) open across nav changes.
-            # Removing the unconditional .value=False prevents "auto-close on change" in desktop browser.
+                async def async_nav_handler(name: str):
+                    try:
+                        _set_active_nav(name)
+                        if name == "dashboard":
+                            show_dashboard()
+                        elif name == "charts":
+                            await show_charts()
+                        elif name == "summary":
+                            await show_summary()
+                        elif name == "raw":
+                            await show_raw_data()
+                        elif name == "maintenance":
+                            await show_maintenance()
+                        elif name == "settings":
+                            show_settings()
+                    except Exception as nav_err:
+                        logger.debug(f"nav handler ignored error for {name}: {nav_err}")
 
-        for label, func_name, icon in nav_items:
-            btn = ui.button(label, icon=icon, on_click=lambda n=func_name: asyncio.create_task(async_nav_handler(n))).props("flat").classes(
-                "w-full justify-start q-pa-md text-lg"
-            ).style("color: #e5e7eb")
-            btn.props(f'data-nav="{func_name}"')  # stable hook for tests (desktop + mobile)
+                close_mobile_js = (
+                    f"() => {{ if (window.innerWidth < 1024) {{ "
+                    f"const d = getElement({drawer_id}); if (d) d.hide(); }} }}"
+                )
 
-            # Only auto-close drawer on mobile viewports (<1024). Desktop (show-if-above) keeps sidebar persistently open.
-            # Do not touch drawer classes on wide screens.
-            btn.on('click', lambda: ui.run_javascript("""
-                setTimeout(function() {
-                    const w = (window.innerWidth || 9999);
-                    const drawer = document.querySelector('.q-drawer');
-                    if (drawer && w < 1024) {
-                        // mobile only: close after nav click
-                        drawer.classList.remove('q-drawer--open');
-                        drawer.setAttribute('data-drawer-open', 'false');
-                        drawer.style.visibility = 'hidden';
-                        setTimeout(function() {
-                            if (drawer) drawer.style.visibility = '';
-                        }, 400);
-                    }
-                    // desktop >=1024: do nothing; Quasar breakpoint/show-if-above keeps it visible
-                }, 80);
-            """))
+                for label, func_name, icon in nav_items:
+                    initial_cls = "sigen-nav-active" if func_name == active_nav else "sigen-nav-idle"
+                    btn = (
+                        ui.button(
+                            label,
+                            icon=icon,
+                            on_click=lambda n=func_name: asyncio.create_task(async_nav_handler(n)),
+                        )
+                        .props(f'flat no-caps align=left data-nav="{func_name}"')
+                        .classes(f"w-full sigen-nav-btn {initial_cls}")
+                    )
+                    btn.on("click", js_handler=close_mobile_js)
+                    nav_buttons[func_name] = btn
+
+            # Subtle sidebar footer
+            with ui.column().classes("w-full px-2.5 pt-3 border-t border-slate-800/80 gap-0.5"):
+                with ui.row().classes("items-center gap-1.5"):
+                    ui.element("span").classes("w-2 h-2 rounded-full bg-emerald-400")
+                    ui.label("Modbus TCP · Read-Only").classes("text-[11px] text-slate-400")
 
 
 def update_live_dashboard():
@@ -2001,33 +2135,61 @@ def update_live_dashboard():
         # Prevent timer slot errors from crashing the callback
         return
 
-    # Update cards (guarded)
+    # Update cards + contextual sublabels (guarded)
     try:
+        cap = get_battery_capacity_kwh()
         if "soc" in live_cards:
             live_cards["soc"].set_text(f"{r.soc:.1f}%" if r.soc is not None else "—")
+        if "soc" in live_sublabels:
+            if r.soc is not None:
+                live_sublabels["soc"].set_text(f"{r.soc * cap / 100.0:.1f} / {cap:.0f} kWh")
+            else:
+                live_sublabels["soc"].set_text("State of charge")
+
         if "pv" in live_cards:
             live_cards["pv"].set_text(format_kw(r.pv_power))
+        if "pv" in live_sublabels:
+            pv_v = r.pv_power or 0.0
+            live_sublabels["pv"].set_text("Generating" if pv_v > 0.02 else "Standby")
+
         if "battery" in live_cards:
             bp = r.battery_power or 0
             arrow = "↑" if bp > 0.05 else ("↓" if bp < -0.05 else "→")
             bstr = "0.00" if abs(bp) < 0.005 else f"{bp:.2f}"
             live_cards["battery"].set_text(f"{bstr} kW {arrow}")
+        if "battery" in live_sublabels:
+            bp = r.battery_power or 0
+            live_sublabels["battery"].set_text(
+                "Charging" if bp > 0.05 else ("Discharging" if bp < -0.05 else "Idle")
+            )
+
         if "grid" in live_cards:
             gp = r.grid_power or 0
             arrow = "↓" if gp > 0.05 else ("↑" if gp < -0.05 else "→")
             gstr = "0.00" if abs(gp) < 0.005 else f"{gp:.2f}"
             live_cards["grid"].set_text(f"{gstr} kW {arrow}")
+        if "grid" in live_sublabels:
+            gp = r.grid_power or 0
+            live_sublabels["grid"].set_text(
+                "Importing" if gp > 0.05 else ("Exporting" if gp < -0.05 else "Balanced")
+            )
+
         if "load" in live_cards:
             live_cards["load"].set_text(format_kw(r.load_power))
+        if "load" in live_sublabels:
+            live_sublabels["load"].set_text("Current demand")
+
         if "status" in live_cards:
             live_cards["status"].set_text(status_badge(r.grid_status))
+        if "status" in live_sublabels:
+            live_sublabels["status"].set_text("Grid tie healthy" if r.grid_status == 0 else "Check grid state")
 
         if live_last_update:
             live_last_update.set_text(f"Last update: {_parse_stored_ts(r.timestamp).astimezone().strftime('%H:%M:%S')}")
     except Exception:
         pass  # UI elements may have been cleared on navigation
 
-    # Update Sankey / flow  (uses mean of last 3 readings to reduce jitter)
+    # Update Sankey / flow (uses mean of last 3 readings to reduce jitter)
     try:
         if live_sankey is not None:
             if recent_flow_values:
@@ -2077,107 +2239,160 @@ def update_live_dashboard():
 def show_dashboard():
     """Main real-time dashboard."""
     global main_content, live_last_update, live_sankey, period_energy_chart1, period_energy_chart2, period_energy_chart3, on_dashboard, on_charts
+    global live_gauge, live_mix, live_bat_max_disch, live_bat_max_ch
     on_dashboard = True
     on_charts = False
+    _set_active_nav("dashboard")
     if main_content is None:
         main_content = ui.column().classes("w-full")
     main_content.clear()
+    live_cards.clear()
+    live_sublabels.clear()
+
+    cap_kwh = get_battery_capacity_kwh()
+
     with main_content:
-        with ui.column().classes("w-full p-4 gap-4"):
-            ui.label("Real-time Dashboard").classes("text-3xl font-bold mb-2")
+        with ui.column().classes("w-full max-w-[1600px] mx-auto px-4 sm:px-6 py-5 gap-5"):
+            # Header + live status pill
+            with ui.row().classes("w-full items-center justify-between flex-wrap gap-3"):
+                with ui.column().classes("gap-0.5"):
+                    ui.label("Real-time Dashboard").classes("text-2xl sm:text-3xl font-bold tracking-tight text-slate-50")
+                    ui.label("Live inverter telemetry & energy distribution").classes("text-xs sm:text-sm text-slate-400")
+                with ui.row().classes(
+                    "items-center gap-2.5 px-3 py-1.5 rounded-full "
+                    "bg-slate-900/80 border border-slate-700/70"
+                ):
+                    ui.element("span").classes("w-2 h-2 rounded-full bg-emerald-400 sigen-pulse")
+                    ui.label("LIVE").classes("text-[11px] font-bold tracking-wider text-emerald-400")
+                    ui.element("span").classes("w-px h-3.5 bg-slate-700")
+                    live_last_update = ui.label("Last update: —").classes("text-xs text-slate-300 value-num")
 
-            # Top status bar
-            with ui.row().classes("w-full items-center gap-4"):
-                ui.badge("LIVE", color="green").props("rounded")
-                live_last_update = ui.label("Last update: —").classes("text-sm text-gray-400")
-
-            # KPI Cards - uniform size, text fits nicely
-            with ui.row().classes("w-full gap-3 flex-wrap"):
-                def make_card(title: str, icon: str, key: str, color: str):
-                    with ui.card().classes("flex-1 min-w-[138px] max-w-[178px] min-h-[102px] p-2.5 bg-[#1f2937] border border-[#374151] flex flex-col justify-between"):
-                        with ui.row().classes("items-center gap-1"):
-                            ui.icon(icon).classes(f"text-xl text-{color} flex-none")
-                            ui.label(title).classes("text-[10px] text-gray-400 leading-none")
-                        val_label = ui.label("—").classes("text-[26px] font-bold leading-none mt-0.5 value-num")
+            # KPI Cards — full-width responsive 6-column grid on desktop, 2-column on mobile
+            with ui.element("div").classes("grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3 w-full"):
+                def make_card(title: str, icon: str, key: str, accent_hex: str, icon_bg: str, icon_text: str, sub_default: str):
+                    with ui.element("div").classes(
+                        "sigen-card sigen-kpi-card p-3.5 flex flex-col justify-between gap-3 relative overflow-hidden"
+                    ):
+                        # Subtle top accent bar
+                        ui.element("div").style(
+                            f"position:absolute; top:0; left:0; right:0; height:2px; "
+                            f"background: linear-gradient(90deg, {accent_hex}, transparent 90%);"
+                        )
+                        with ui.row().classes("w-full items-center justify-between gap-1.5 flex-nowrap"):
+                            ui.label(title).classes("text-xs font-medium text-slate-400 tracking-wide truncate")
+                            with ui.element("div").classes(f"w-7 h-7 rounded-lg flex items-center justify-center flex-none {icon_bg}"):
+                                ui.icon(icon).classes(f"text-base {icon_text}")
+                        with ui.column().classes("gap-0.5"):
+                            val_label = ui.label("—").classes("text-xl sm:text-2xl font-bold leading-tight text-slate-50 value-num whitespace-nowrap")
+                            sub_label = ui.label(sub_default).classes("text-[11px] text-slate-400 leading-tight")
                         live_cards[key] = val_label
+                        live_sublabels[key] = sub_label
 
-                make_card("Battery SOC", "battery_charging_full", "soc", "cyan-400")
-                make_card("PV Power", "wb_sunny", "pv", "yellow-400")
-                make_card("Battery", "battery_std", "battery", "green-400")
-                make_card("Grid", "electrical_services", "grid", "blue-400")
-                make_card("House Load", "home", "load", "orange-400")
-                make_card("System Status", "power", "status", "gray-400")
+                make_card("Battery SOC", "battery_charging_full", "soc", "#06b6d4", "bg-cyan-500/15", "text-cyan-400", "State of charge")
+                make_card("PV Power", "wb_sunny", "pv", "#f59e0b", "bg-amber-500/15", "text-amber-400", "Solar generation")
+                make_card("Battery", "battery_std", "battery", "#10b981", "bg-emerald-500/15", "text-emerald-400", "Idle")
+                make_card("Grid", "electrical_services", "grid", "#3b82f6", "bg-blue-500/15", "text-blue-400", "Balanced")
+                make_card("House Load", "home", "load", "#f97316", "bg-orange-500/15", "text-orange-400", "Current demand")
+                make_card("System Status", "power", "status", "#94a3b8", "bg-slate-500/15", "text-slate-300", "Grid tie")
 
-            # Energy Flow (bars)
-            ui.label("Energy Flow (mean of last 3 readings)").classes("text-xl mt-4 mb-1 font-semibold section-title")
-            initial_fig = create_sankey_figure(0, 0, 0, 0)
-            live_sankey = ui.plotly(initial_fig).classes("w-full")
+            # Energy Flow Card (single clean header, no duplicate Plotly title)
+            with ui.element("div").classes("sigen-card p-4 w-full"):
+                with ui.row().classes("w-full items-center justify-between flex-wrap gap-2 mb-1"):
+                    with ui.row().classes("items-center gap-2"):
+                        ui.icon("swap_horiz").classes("text-lg text-sky-400")
+                        ui.label("Energy Flow").classes("text-base sm:text-lg font-semibold text-slate-100 section-title")
+                        ui.label("Mean of last 3 readings").classes(
+                            "text-[11px] px-2 py-0.5 rounded-full bg-slate-800/90 text-slate-400 border border-slate-700/60"
+                        )
+                    ui.label("+ charge / import · − discharge / export").classes("text-[11px] text-slate-500")
+                initial_fig = create_sankey_figure(0, 0, 0, 0)
+                live_sankey = ui.plotly(initial_fig).classes("w-full")
 
-            # Battery Gauge and Load Mix side-by-side
-            ui.label("Battery Gauge & Current Load Mix").classes("text-lg font-semibold mt-2")
-            with ui.row().classes("w-full gap-4"):
-                gauge_container = ui.column().classes("flex-1")
-                mix_container = ui.column().classes("flex-1")
+            # Battery Gauge & Current Load Mix side-by-side in equal cards
+            with ui.element("div").classes("grid grid-cols-1 lg:grid-cols-2 gap-4 w-full"):
+                with ui.element("div").classes("sigen-card p-4 flex flex-col justify-between"):
+                    with ui.row().classes("w-full items-center justify-between mb-1"):
+                        with ui.row().classes("items-center gap-2"):
+                            ui.icon("battery_5_bar").classes("text-lg text-emerald-400")
+                            ui.label("Battery State of Charge").classes("text-base font-semibold text-slate-100")
+                        ui.label(f"{cap_kwh:.1f} kWh pack").classes(
+                            "text-[11px] px-2 py-0.5 rounded-full bg-slate-800/90 text-slate-400 border border-slate-700/60"
+                        )
+                    live_gauge = ui.plotly(make_soc_gauge(0)).classes("w-full")
+                    with ui.row().classes("w-full items-center justify-center gap-3 pt-2 border-t border-slate-800/80 flex-wrap"):
+                        with ui.row().classes("items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900/70 border border-slate-800"):
+                            ui.label("Max disch").classes("text-[11px] text-slate-400")
+                            live_bat_max_disch = ui.label("—").classes("font-mono text-slate-100 text-xs font-semibold value-num")
+                            ui.label("kW").classes("text-[11px] text-slate-500")
+                        with ui.row().classes("items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900/70 border border-slate-800"):
+                            ui.label("Max ch").classes("text-[11px] text-slate-400")
+                            live_bat_max_ch = ui.label("—").classes("font-mono text-slate-100 text-xs font-semibold value-num")
+                            ui.label("kW").classes("text-[11px] text-slate-500")
 
-            global live_gauge, live_mix, live_bat_max_disch, live_bat_max_ch
-            with gauge_container:
-                live_gauge = ui.plotly(make_soc_gauge(0)).classes("w-full")
-                with ui.row().classes("text-[10px] text-gray-400 gap-3 mt-1 justify-center"):
-                    ui.label("Max disch").classes("text-[9px]")
-                    live_bat_max_disch = ui.label("—").classes("font-mono text-gray-200 text-[11px] font-semibold")
-                    ui.label("kW").classes("text-[9px]")
-                    ui.label("  Max ch").classes("text-[9px] ml-1")
-                    live_bat_max_ch = ui.label("—").classes("font-mono text-gray-200 text-[11px] font-semibold")
-                    ui.label("kW").classes("text-[9px]")
-            with mix_container:
-                live_mix = ui.plotly(make_mix_donut(0,0,0,0)).classes("w-full")
+                with ui.element("div").classes("sigen-card p-4 flex flex-col justify-between"):
+                    with ui.row().classes("w-full items-center justify-between mb-1"):
+                        with ui.row().classes("items-center gap-2"):
+                            ui.icon("donut_large").classes("text-lg text-amber-400")
+                            ui.label("Load Supply Mix").classes("text-base font-semibold text-slate-100")
+                        ui.label("Live share").classes(
+                            "text-[11px] px-2 py-0.5 rounded-full bg-slate-800/90 text-slate-400 border border-slate-700/60"
+                        )
+                    live_mix = ui.plotly(make_mix_donut(0, 0, 0, 0)).classes("w-full")
 
-            # Energy by Period split into 3 side-by-side charts with independent y-scales (per acceptance):
+            # Energy by Period split into 3 side-by-side cards with independent y-scales:
             # Today+Yesterday | Week+Month | Year
-            ui.label("Energy by Period (kWh)").classes("text-xl mt-4 mb-1 font-semibold section-title")
-            with ui.row().classes("w-full gap-2 items-stretch"):
-                with ui.column().classes("flex-1"):
-                    ui.label("Today + Yesterday").classes("text-xs text-center text-gray-400")
-                    period_energy_chart1 = ui.plotly(create_period_energy_chart([], title="Today + Yesterday")).classes("w-full")
-                with ui.column().classes("flex-1"):
-                    ui.label("Week + Month").classes("text-xs text-center text-gray-400")
-                    period_energy_chart2 = ui.plotly(create_period_energy_chart([], title="Week + Month")).classes("w-full")
-                with ui.column().classes("flex-1"):
-                    ui.label("Year").classes("text-xs text-center text-gray-400")
-                    period_energy_chart3 = ui.plotly(create_period_energy_chart([], title="Year")).classes("w-full")
+            with ui.column().classes("w-full gap-2.5"):
+                with ui.row().classes("w-full items-center justify-between"):
+                    with ui.row().classes("items-center gap-2"):
+                        ui.icon("bar_chart").classes("text-lg text-sky-400")
+                        ui.label("Energy by Period (kWh)").classes("text-base sm:text-lg font-semibold text-slate-100 section-title")
+                    ui.label("Independent y-axis per group").classes("text-[11px] text-slate-500")
 
-            # initial load of period bars (once) - uses root defer to avoid slot deletion
+                with ui.element("div").classes("grid grid-cols-1 md:grid-cols-3 gap-4 w-full"):
+                    with ui.element("div").classes("sigen-card p-3.5"):
+                        period_energy_chart1 = ui.plotly(create_period_energy_chart([], title="Today + Yesterday")).classes("w-full")
+                    with ui.element("div").classes("sigen-card p-3.5"):
+                        period_energy_chart2 = ui.plotly(create_period_energy_chart([], title="Week + Month")).classes("w-full")
+                    with ui.element("div").classes("sigen-card p-3.5"):
+                        period_energy_chart3 = ui.plotly(create_period_energy_chart([], title="Year")).classes("w-full")
+
+            # Trigger immediate load of period bars via root-level deferred init
             global _charts_defer_pending
             _charts_defer_pending = True
 
-            # Quick note
-            ui.label("Data is polled in background and saved to SQLite. Charts update automatically.").classes("text-xs text-gray-500 mt-2")
+            # Trigger immediate live card refresh if we already have a reading in memory
+            if latest_reading:
+                try:
+                    update_live_dashboard()
+                except Exception:
+                    pass
 
-            # Auto-refresh timer + immediate population from DB
-            # Note: timers are created once outside to avoid slot deletion errors on navigation
-            pass  # timers created globally after initial build
+            ui.label("Data is polled in background and saved to SQLite. Charts update automatically.").classes("text-xs text-slate-500")
 
 
 async def show_charts():
     global main_content, current_range, smoothing, power_visible, auto_status, charts_auto_refresh_enabled, chart_refresh_interval, on_dashboard, on_charts
     global period_energy_chart1, period_energy_chart2, period_energy_chart3
+    global _active_charts_loader, _active_smoothing_updater
     on_dashboard = False
     on_charts = True
+    _set_active_nav("charts")
     period_energy_chart1 = period_energy_chart2 = period_energy_chart3 = None
     if main_content is None:
         main_content = ui.column().classes("w-full")
     main_content.clear()
     with main_content:
-        with ui.column().classes("w-full p-4"):
-            ui.label("Historical Charts").classes("text-3xl font-bold mb-2")
+        with ui.column().classes("w-full max-w-[1600px] mx-auto px-4 sm:px-6 py-5 gap-4"):
+            with ui.column().classes("gap-0.5"):
+                ui.label("Historical Charts").classes("text-2xl sm:text-3xl font-bold tracking-tight text-slate-50")
+                ui.label("Power flows, battery state of charge & estimated net grid cost").classes("text-xs sm:text-sm text-slate-400")
 
-            # Declare containers first (will be created after controls for correct top position)
             ranges = [
                 ("Last 1h", 1),
                 ("Last 6h", 6),
                 ("Last 24h", 24),
-                ("Last 7 days", 24*7),
-                ("Last 30 days", 24*30),
+                ("Last 7 days", 24 * 7),
+                ("Last 30 days", 24 * 30),
             ]
             cfg = load_config()
             current_range["hours"] = 1
@@ -2185,10 +2400,11 @@ async def show_charts():
             smoothing = cfg.get("smoothing", 0)
             charts_auto_refresh_enabled = bool(cfg.get("auto_refresh_enabled", True))
             chart_refresh_interval = int(cfg.get("auto_refresh_interval", 10))
+            if chart_refresh_interval not in [2, 5, 10, 15, 25, 30, 60, 120]:
+                chart_refresh_interval = 10
             chart_container = None
             auto_status = None
             pause_btn = None
-            # reset per-visit plot refs
             plots["power"] = plots["soc"] = plots["cost"] = None
 
             period_buttons = {}
@@ -2202,27 +2418,22 @@ async def show_charts():
                 for key in keys:
                     for i in range(len(smoothed)):
                         start = max(0, i - window + 1)
-                        vals = [smoothed[j].get(key) for j in range(start, i + 1) if smoothed[j].get(key) is not None]
+                        vals = [rows[j].get(key) for j in range(start, i + 1) if rows[j].get(key) is not None]
                         if vals:
                             smoothed[i][key] = sum(vals) / len(vals)
                 return smoothed
 
-            # Define load first (closures will resolve names at runtime)
             async def load_and_render(hours: int, from_auto: bool = False):
                 global current_range, smoothing, power_visible, auto_status
                 try:
-                    # Use composite: aggregated data from power_agg for older parts + full raw for recent.
-                    # This implements the requested behavior without ever cutting raw input data.
                     rows = await get_composite_readings(hours)
 
                     if smoothing > 1:
                         rows = _smooth_rows(rows, smoothing)
 
-                    # Always build fresh figures
                     fig1 = create_power_chart(rows, f"Power (last {hours}h)", visible=power_visible)
                     fig2 = create_soc_chart(rows)
 
-                    # Price-based net cost/revenue chart (fixed to account for exports)
                     cfig = None
                     try:
                         buy, sell = get_current_prices_pln()
@@ -2237,7 +2448,6 @@ async def show_charts():
                                 if gp > 0.001:
                                     cum += gp * dt * buy
                                 elif gp < -0.001:
-                                    # Export: revenue reduces net cumulative cost
                                     cum -= (-gp) * dt * sell
                             cts.append(t)
                             cvals.append(round(cum, 4))
@@ -2249,52 +2459,59 @@ async def show_charts():
                             cfig.add_trace(go.Scatter(
                                 x=cts, y=grosze_vals,
                                 name="Net cumulative (grosze)",
-                                line=dict(color="#f66", width=2.5),
+                                line=dict(color="#f43f5e", width=2.4),
+                                fill="tozeroy",
+                                fillcolor="rgba(244, 63, 94, 0.10)",
                                 hovertemplate="%{text}<extra></extra>",
-                                text=hover_text
+                                text=hover_text,
                             ))
                             gmin = min(grosze_vals) if grosze_vals else 0
                             gmax = max(grosze_vals) if grosze_vals else 1
                             y_range = [min(gmin - 5, 0), max(gmax + 5, 1)] if grosze_vals else [0, 1]
                             cfig.update_layout(
-                                title=f"Est. Cumulative Net Grid Cost (buy {int(buy*100)} / sell {int(sell*100)} gr/kWh)",
-                                height=200,
-                                paper_bgcolor="#1e1e1e",
-                                plot_bgcolor="#1e1e1e",
-                                font=dict(color="#ddd", size=10, family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"),
-                                margin=dict(t=25, b=5, l=40, r=10),
-                                yaxis=dict(title="grosze (net)", gridcolor="#333", range=y_range),
-                                xaxis=dict(gridcolor="#333"),
-                                hoverlabel=dict(
-                                    bgcolor="#1f2937",
-                                    bordercolor="#374151",
-                                    font=dict(color="#e5e7eb", size=11, family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif")
-                                )
+                                title=dict(
+                                    text=f"Est. Cumulative Net Grid Cost (buy {int(buy*100)} / sell {int(sell*100)} gr/kWh)",
+                                    x=0.0, xanchor="left",
+                                    font=dict(size=14, color="#f1f5f9", family=CHART_FONT_FAMILY),
+                                ),
+                                height=220,
+                                paper_bgcolor="rgba(0,0,0,0)",
+                                plot_bgcolor="rgba(0,0,0,0)",
+                                font=dict(color=CHART_TEXT_COLOR, size=11, family=CHART_FONT_FAMILY),
+                                margin=dict(t=40, b=24, l=48, r=16),
+                                yaxis=dict(title="grosze (net)", gridcolor=CHART_GRID_COLOR, zerolinecolor="rgba(148,163,184,0.28)", range=y_range, tickfont=dict(color=CHART_MUTED_COLOR)),
+                                xaxis=dict(gridcolor=CHART_GRID_COLOR, tickfont=dict(color=CHART_MUTED_COLOR)),
+                                hovermode="x unified",
+                                hoverlabel=CHART_HOVER,
                             )
                     except Exception:
                         pass
 
-                    # Create plots only once (first load), then update in place to avoid flicker
                     if plots["power"] is None:
                         chart_container.clear()
                         with chart_container:
-                            plots["power"] = ui.plotly(fig1).classes("w-full")
-                            plots["soc"] = ui.plotly(fig2).classes("w-full")
+                            with ui.element("div").classes("sigen-card p-4 w-full"):
+                                plots["power"] = ui.plotly(fig1).classes("w-full")
+                            with ui.element("div").classes("sigen-card p-4 w-full"):
+                                plots["soc"] = ui.plotly(fig2).classes("w-full")
                             if cfig:
-                                plots["cost"] = ui.plotly(cfig).classes("w-full")
+                                with ui.element("div").classes("sigen-card p-4 w-full"):
+                                    plots["cost"] = ui.plotly(cfig).classes("w-full")
                     else:
                         plots["power"].update_figure(fig1)
                         plots["soc"].update_figure(fig2)
                         if cfig and plots.get("cost"):
                             plots["cost"].update_figure(cfig)
                         elif cfig and not plots.get("cost"):
-                            # rare case if cost appeared later
                             with chart_container:
-                                plots["cost"] = ui.plotly(cfig).classes("w-full")
+                                with ui.element("div").classes("sigen-card p-4 w-full"):
+                                    plots["cost"] = ui.plotly(cfig).classes("w-full")
 
                     if not from_auto and auto_status:
-                        auto_status.set_text(f"Auto-refreshing every {chart_refresh_interval}s — preset period active")
-                    # Drive both period and smoothing button highlights after every load/render
+                        if charts_auto_refresh_enabled:
+                            auto_status.set_text(f"Auto-refreshing every {chart_refresh_interval}s — preset period active")
+                        else:
+                            auto_status.set_text("Auto-refresh PAUSED — use Refresh or range buttons to update")
                     try:
                         if period_buttons:
                             update_active_button(current_range.get("hours", 1))
@@ -2306,179 +2523,179 @@ async def show_charts():
                     except Exception:
                         pass
                 except Exception:
-                    # Guard against stale containers after navigation or timing
                     pass
 
-            # TOP CONTROLS: period selectors + refresh period + apply + refresh
-            with ui.row().classes("gap-2 mb-4 items-center flex-wrap"):
-                for label, hours in ranges:
-                    def make_handler(h=hours):
-                        async def hnd():
-                            current_range["hours"] = h
-                            await load_and_render(h)
-                            update_active_button(h)
+            _active_charts_loader = load_and_render
+
+            # Controls card
+            with ui.element("div").classes("sigen-card p-4 w-full flex flex-col gap-3"):
+                with ui.row().classes("w-full gap-2 items-center flex-wrap"):
+                    for label, hours in ranges:
+                        def make_handler(h=hours):
+                            async def hnd():
+                                current_range["hours"] = h
+                                await load_and_render(h)
+                                update_active_button(h)
+                                if auto_status:
+                                    if charts_auto_refresh_enabled:
+                                        auto_status.set_text(f"Auto-refreshing every {chart_refresh_interval}s — preset active")
+                                    else:
+                                        auto_status.set_text("Auto-refresh PAUSED — use Refresh or range buttons to update")
+                            return hnd
+                        btn = ui.button(label, on_click=make_handler()).props("size=sm no-caps")
+                        period_buttons[hours] = btn
+
+                    ui.separator().props("vertical").classes("mx-1 h-6 bg-slate-700")
+
+                    refresh_input = ui.select(
+                        options=[2, 5, 10, 15, 25, 30, 60, 120],
+                        value=chart_refresh_interval,
+                        label="Auto-refresh (s)"
+                    ).props("dense outlined dark").classes("w-36")
+
+                    def apply_refresh_period():
+                        global chart_refresh_interval
+                        try:
+                            val = int(refresh_input.value)
+                            if val < 2:
+                                val = 2
+                            chart_refresh_interval = val
+                            try:
+                                c = load_config()
+                                c["auto_refresh_interval"] = chart_refresh_interval
+                                save_config(c)
+                            except Exception:
+                                pass
                             if auto_status:
-                                if charts_auto_refresh_enabled:
-                                    auto_status.set_text(f"Auto-refreshing every {chart_refresh_interval}s — preset active")
-                                else:
-                                    auto_status.set_text("Auto-refresh PAUSED — use Refresh or range buttons to update")
-                        return hnd
-                    btn = ui.button(label, on_click=make_handler()).props("size=sm")
-                    period_buttons[hours] = btn
+                                auto_status.set_text(f"Auto-refreshing every {val}s — will take effect on next tick")
+                        except Exception:
+                            pass
 
-                ui.separator().props("vertical").classes("mx-1 h-6")
+                    ui.button("Apply", on_click=apply_refresh_period).props("size=sm no-caps color=primary")
 
-                refresh_input = ui.select(
-                    options=[2, 5, 10, 15, 25, 30, 60, 120],
-                    value=chart_refresh_interval,
-                    label="Auto-refresh (s)"
-                ).props("dense outlined").classes("w-36")
-
-                def apply_refresh_period():
-                    global chart_refresh_interval
-                    try:
-                        val = int(refresh_input.value)
-                        if val < 2:
-                            val = 2
-                        chart_refresh_interval = val
-                        # persist the interval too
+                    def toggle_auto_refresh():
+                        global charts_auto_refresh_enabled, last_chart_refresh_time
+                        charts_auto_refresh_enabled = not charts_auto_refresh_enabled
                         try:
                             c = load_config()
-                            c["auto_refresh_interval"] = chart_refresh_interval
+                            c["auto_refresh_enabled"] = charts_auto_refresh_enabled
                             save_config(c)
                         except Exception:
                             pass
+                        if pause_btn:
+                            pause_btn.set_text("▶ Resume Auto-Refresh" if not charts_auto_refresh_enabled else "⏸ Pause Auto-Refresh")
                         if auto_status:
-                            auto_status.set_text(f"Auto-refreshing every {val}s — will take effect on next tick")
-                    except Exception:
-                        pass
+                            if charts_auto_refresh_enabled:
+                                last_chart_refresh_time = time.monotonic()
+                                auto_status.set_text(f"Auto-refreshing every {chart_refresh_interval}s — preset period active")
+                            else:
+                                auto_status.set_text("Auto-refresh PAUSED — use Refresh or range buttons to update")
 
-                ui.button("Apply", on_click=apply_refresh_period).props("size=sm")
+                    initial_pause_text = "▶ Resume Auto-Refresh" if not charts_auto_refresh_enabled else "⏸ Pause Auto-Refresh"
+                    pause_btn = ui.button(initial_pause_text, on_click=toggle_auto_refresh).props("size=sm outline no-caps color=primary")
 
-                def toggle_auto_refresh():
-                    global charts_auto_refresh_enabled, last_chart_refresh_time
-                    charts_auto_refresh_enabled = not charts_auto_refresh_enabled
-                    # persist auto-refresh enabled state
-                    try:
-                        c = load_config()
-                        c["auto_refresh_enabled"] = charts_auto_refresh_enabled
-                        save_config(c)
-                    except Exception:
-                        pass
-                    if pause_btn:
-                        pause_btn.set_text("▶ Resume Auto-Refresh" if not charts_auto_refresh_enabled else "⏸ Pause Auto-Refresh")
-                    if auto_status:
-                        if charts_auto_refresh_enabled:
-                            last_chart_refresh_time = time.monotonic()  # avoid immediate refresh on resume
-                            auto_status.set_text(f"Auto-refreshing every {chart_refresh_interval}s — preset period active")
+                    async def do_refresh():
+                        await load_and_render(current_range["hours"])
+                        if auto_status:
+                            if charts_auto_refresh_enabled:
+                                auto_status.set_text(f"Auto-refreshing every {chart_refresh_interval}s — preset active")
+                            else:
+                                auto_status.set_text("Auto-refresh PAUSED — use Refresh or range buttons to update")
+                    ui.button("Refresh Charts", on_click=do_refresh, icon="refresh").props("size=sm no-caps color=primary")
+
+                def update_active_button(active_hours):
+                    for h, btn in period_buttons.items():
+                        if h == active_hours:
+                            btn.props(remove="outline color").props("color=primary size=sm no-caps")
+                            btn.classes(remove="border-primary text-primary")
                         else:
-                            auto_status.set_text("Auto-refresh PAUSED — use Refresh or range buttons to update")
-
-                initial_pause_text = "▶ Resume Auto-Refresh" if not charts_auto_refresh_enabled else "⏸ Pause Auto-Refresh"
-                pause_btn = ui.button(initial_pause_text, on_click=toggle_auto_refresh).props("size=sm outline color=primary")
-
-                async def do_refresh():
-                    await load_and_render(current_range["hours"])
-                    if auto_status:
-                        if charts_auto_refresh_enabled:
-                            auto_status.set_text(f"Auto-refreshing every {chart_refresh_interval}s — preset active")
-                        else:
-                            auto_status.set_text("Auto-refresh PAUSED — use Refresh or range buttons to update")
-                ui.button("Refresh Charts", on_click=do_refresh, icon="refresh").props("size=sm")
-
-            def update_active_button(active_hours):
-                for h, btn in period_buttons.items():
-                    if h == active_hours:
-                        btn.props(remove="outline color").props("color=primary size=sm")
-                    else:
-                        btn.props(remove="color").props("outline color=primary size=sm")
-                        btn.classes("border-primary text-primary")  # blue border + blue text for unselected like PAUSE
-
-            update_active_button(current_range["hours"])
-
-            def update_smoothing_buttons(active_smoothing):
-                """Force exactly one active. Remove state from ALL, then set ONLY the active to filled primary.
-                Called at creation time and after every load/render.
-                """
-                for s, btn in list(smoothing_buttons.items()):
-                    try:
-                        btn.props(remove="color outline")
-                        if s == active_smoothing:
-                            btn.props("color=primary size=sm")
-                            btn.props(f'data-smoothing="{s}" data-active="true" aria-pressed="true"')
-                        else:
-                            btn.props("outline color=primary size=sm")
+                            btn.props(remove="color").props("outline color=primary size=sm no-caps")
                             btn.classes("border-primary text-primary")
-                            btn.props(f'data-smoothing="{s}" data-active="false" aria-pressed="false"')
-                    except Exception:
-                        pass  # element may be stale after nav; ignore for highlight
 
-            # Status immediately after controls (still top area)
-            auto_status = ui.label(f"Auto-refreshing every {chart_refresh_interval}s").classes("text-xs text-green-400 mb-2")
+                update_active_button(current_range["hours"])
 
-            # Power series toggles + smoothing buttons (on right)
-            with ui.row().classes("w-full gap-2 mb-2 items-center flex-wrap"):
-                ui.label("Power:").classes("text-xs text-gray-400 mr-1")
-                for name, color in [("PV", "#ffc107"), ("Battery", "#4caf50"), ("Grid", "#2196f3"), ("Load", "#ff5722")]:
-                    def make_toggle(n=name, c=color):
-                        async def on_change(e):
-                            power_visible[n] = e.value
-                            cfg = load_config()
-                            cfg["power_visible"] = power_visible
-                            save_config(cfg)
-                            await load_and_render(current_range["hours"])
-                        ui.html(f'<span style="color:{c}; font-weight:bold; margin-right:1px;">●</span>')
-                        ui.switch(n, value=power_visible.get(n, True), on_change=on_change).props("dense size=sm")
-                    make_toggle()
+                def update_smoothing_buttons(active_smoothing):
+                    """Force exactly one active. Remove state from ALL, then set ONLY the active to filled primary."""
+                    for s, btn in list(smoothing_buttons.items()):
+                        try:
+                            btn.props(remove="color outline")
+                            if s == active_smoothing:
+                                btn.props("color=primary size=sm no-caps")
+                                btn.classes(remove="border-primary text-primary")
+                                btn.props(f'data-smoothing="{s}" data-active="true" aria-pressed="true"')
+                            else:
+                                btn.props("outline color=primary size=sm no-caps")
+                                btn.classes("border-primary text-primary")
+                                btn.props(f'data-smoothing="{s}" data-active="false" aria-pressed="false"')
+                        except Exception:
+                            pass
 
-                # Smoothing buttons on the right
-                with ui.row().classes("ml-auto gap-1"):
-                    smoothing_options = [
-                        ("No smoothing", 0),
-                        ("3 last", 3),
-                        ("5 last", 5),
-                    ]
-                    for label, s in smoothing_options:
-                        def make_s_handler(sm=s):
-                            async def hnd():
-                                global smoothing
-                                smoothing = sm
+                _active_smoothing_updater = update_smoothing_buttons
+
+                ui.element("div").classes("w-full h-px bg-slate-800/80")
+
+                # Power series toggles + smoothing buttons (on right)
+                with ui.row().classes("w-full gap-2 items-center flex-wrap"):
+                    ui.label("Power:").classes("text-xs font-medium text-slate-400 mr-1")
+                    for name, color in [("PV", "#f59e0b"), ("Battery", "#10b981"), ("Grid", "#38bdf8"), ("Load", "#fb923c")]:
+                        def make_toggle(n=name, c=color):
+                            async def on_change(e):
+                                power_visible[n] = e.value
                                 cfg = load_config()
-                                cfg["smoothing"] = smoothing
+                                cfg["power_visible"] = power_visible
                                 save_config(cfg)
                                 await load_and_render(current_range["hours"])
-                                update_smoothing_buttons(sm)
-                            return hnd
-                        is_active = (s == smoothing)
-                        if is_active:
-                            btn = ui.button(label, on_click=make_s_handler()).props("color=primary size=sm")
-                            btn.props(f'data-smoothing="{s}" data-active="true" aria-pressed="true"')
-                        else:
-                            btn = ui.button(label, on_click=make_s_handler()).props("outline color=primary size=sm")
-                            btn.classes("border-primary text-primary")
-                            btn.props(f'data-smoothing="{s}" data-active="false" aria-pressed="false"')
-                        smoothing_buttons[s] = btn
+                            with ui.row().classes("items-center gap-0.5 px-2 py-0.5 rounded-lg bg-slate-900/60 border border-slate-800"):
+                                ui.html(f'<span style="color:{c}; font-weight:bold; font-size:12px;">●</span>')
+                                ui.switch(n, value=power_visible.get(n, True), on_change=on_change).props("dense size=sm")
+                        make_toggle()
 
-            # Force clean single-active state right after creation (before initial load_and_render)
+                    with ui.row().classes("ml-auto gap-1.5 items-center flex-wrap"):
+                        ui.label("Smoothing:").classes("text-xs text-slate-400 mr-0.5")
+                        smoothing_options = [
+                            ("No smoothing", 0),
+                            ("3 last", 3),
+                            ("5 last", 5),
+                        ]
+                        for label, s in smoothing_options:
+                            def make_s_handler(sm=s):
+                                async def hnd():
+                                    global smoothing
+                                    smoothing = sm
+                                    cfg = load_config()
+                                    cfg["smoothing"] = smoothing
+                                    save_config(cfg)
+                                    await load_and_render(current_range["hours"])
+                                    update_smoothing_buttons(sm)
+                                return hnd
+                            is_active = (s == smoothing)
+                            if is_active:
+                                btn = ui.button(label, on_click=make_s_handler()).props("color=primary size=sm no-caps")
+                                btn.props(f'data-smoothing="{s}" data-active="true" aria-pressed="true"')
+                            else:
+                                btn = ui.button(label, on_click=make_s_handler()).props("outline color=primary size=sm no-caps")
+                                btn.classes("border-primary text-primary")
+                                btn.props(f'data-smoothing="{s}" data-active="false" aria-pressed="false"')
+                            smoothing_buttons[s] = btn
+
+                auto_status = ui.label(
+                    f"Auto-refreshing every {chart_refresh_interval}s"
+                    if charts_auto_refresh_enabled
+                    else "Auto-refresh PAUSED — use Refresh or range buttons to update"
+                ).classes("text-xs text-emerald-400")
+
             update_smoothing_buttons(smoothing)
-            # Re-apply after first paint to survive any NiceGUI render timing (guarantees 1 active on initial 03 shot)
-            # use root defer
             global _smoothing_defer_pending
             _smoothing_defer_pending = True
 
-            # chart_container created here so plots appear below the top controls+status
-            chart_container = ui.column().classes("w-full gap-6")
+            chart_container = ui.column().classes("w-full gap-4")
 
-            # Auto-refresh is driven by a root-level timer (created at startup) guarded by on_charts flag.
-            # This prevents "parent slot deleted" when navigating away from Charts (timer no longer lives in a clearable container).
             global _charts_auto_timer_started
             if not _charts_auto_timer_started:
                 _charts_auto_timer_started = True
                 last_chart_refresh_time = time.monotonic()
 
-            # initial load
             await load_and_render(current_range["hours"])
-            # Extra guard: re-apply smoothing highlight after the full render (in case of any re-render side effects)
             try:
                 if smoothing_buttons:
                     update_smoothing_buttons(smoothing)
@@ -2491,25 +2708,16 @@ async def show_summary():
     global period_energy_chart1, period_energy_chart2, period_energy_chart3
     on_dashboard = False
     on_charts = False
+    _set_active_nav("summary")
     period_energy_chart1 = period_energy_chart2 = period_energy_chart3 = None
     if main_content is None:
         main_content = ui.column().classes("w-full")
     main_content.clear()
     with main_content:
-        with ui.column().classes("w-full p-4 gap-6"):
-            ui.label("Energy Summaries").classes("text-3xl font-bold")
-            ui.add_head_html('''
-<style>
-.q-tooltip {
-  background-color: #111827 !important;
-  border: 1px solid #d1d5db !important;
-  color: #d1d5db !important;
-  padding: 4px 8px !important;
-  border-radius: 4px !important;
-  font-size: 11px !important;
-}
-</style>
-''')
+        with ui.column().classes("w-full max-w-[1600px] mx-auto px-4 sm:px-6 py-5 gap-5"):
+            with ui.column().classes("gap-0.5"):
+                ui.label("Energy Summaries").classes("text-2xl sm:text-3xl font-bold tracking-tight text-slate-50")
+                ui.label("Aggregated generation, consumption, self-sufficiency & tariff estimates").classes("text-xs sm:text-sm text-slate-400")
 
             periods = [
                 ("Today", 0),
@@ -2520,13 +2728,13 @@ async def show_summary():
             ]
 
             summary_container = ui.column().classes("w-full gap-4")
+            with summary_container:
+                ui.label("Loading summaries…").classes("text-sm text-slate-400")
 
             async def load_all():
-                # Use host OS TZ for boundaries (consistent with dashboard periods and all time displays)
                 now_loc = get_local_now()
                 today_start_loc = get_local_today_start()
 
-                # Build boundaries
                 bounds = []
                 for name, days in periods:
                     if days == 0:
@@ -2543,7 +2751,6 @@ async def show_summary():
                         end = to_utc(now_loc)
                     bounds.append((name, start, end))
 
-                # Parallel fetch to make summaries load faster (was sequential awaits)
                 coros = [get_summary(s, e) for _, s, e in bounds]
                 results = await asyncio.gather(*coros, return_exceptions=True)
                 summaries = []
@@ -2560,7 +2767,7 @@ async def show_summary():
                 try:
                     with summary_container:
                         for name, summary in summaries:
-                            with ui.card().classes("w-full p-4 bg-[#1f2937]"):
+                            with ui.element("div").classes("sigen-card p-5 w-full flex flex-col gap-3.5"):
                                 display_name = name
                                 ds = summary.get("data_start")
                                 if ds:
@@ -2569,46 +2776,56 @@ async def show_summary():
                                         display_name = f"{name} (since {ds_loc.strftime('%Y-%m-%d')})"
                                     except Exception:
                                         display_name = f"{name} (since {ds.strftime('%Y-%m-%d')})"
-                                ui.label(display_name).classes("text-lg font-semibold mb-2 text-cyan-400")
+
                                 def add_hint(text: str):
-                                    q = ui.html('<div style="margin-left:1px;width:13px;height:13px;display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:700;border-radius:9999px;background:#000;border:1px solid #d1d5db;color:#d1d5db;cursor:help;">?</div>')
+                                    q = ui.html(
+                                        '<div style="margin-left:4px;width:14px;height:14px;display:inline-flex;'
+                                        'align-items:center;justify-content:center;font-size:9px;font-weight:700;'
+                                        'border-radius:9999px;background:rgba(15,23,42,0.9);border:1px solid #475569;'
+                                        'color:#cbd5e1;cursor:help;">?</div>'
+                                    )
                                     q.tooltip(text)
                                     return q
 
-                                with ui.row().classes("gap-5 flex-wrap text-sm items-center"):
-                                    with ui.row().classes("items-center gap-0.5"):
-                                        ui.label(f"☀️ PV: {summary['pv']:.2f} kWh")
-                                        add_hint("Total solar energy produced (kWh) — trapezoidal integration of PV power over the period.")
-                                    with ui.row().classes("items-center gap-0.5"):
-                                        ui.label(f"🔋 Bat used: {summary['battery_discharge']:.2f} kWh")
-                                        add_hint("Total energy discharged from battery (kWh) — only negative battery power integrated.")
-                                    with ui.row().classes("items-center gap-0.5"):
-                                        ui.label(f"🔋 Bat charged: {summary['battery_charge']:.2f} kWh")
-                                        add_hint("Total energy charged into battery (kWh) — only positive battery power integrated.")
-                                    with ui.row().classes("items-center gap-0.5"):
-                                        ui.label(f"⬇️ Grid in: {summary['grid_import']:.2f} kWh")
-                                        add_hint("Total energy imported from the grid (kWh).")
-                                    with ui.row().classes("items-center gap-0.5"):
-                                        ui.label(f"⬆️ Grid out: {summary['grid_export']:.2f} kWh")
-                                        add_hint("Total energy exported to the grid (kWh).")
-                                    with ui.row().classes("items-center gap-0.5"):
-                                        ui.label(f"🏠 Load: {summary['load']:.2f} kWh")
-                                        add_hint("Total household consumption (kWh) — trapezoidal integration of load power.")
-                                    with ui.row().classes("items-center gap-0.5"):
-                                        ui.label(f"♻️ Self: {summary['self_sufficiency_pct']:.2f}%")
+                                # Card header with Self-sufficiency badge
+                                with ui.row().classes("w-full items-center justify-between flex-wrap gap-2"):
+                                    ui.label(display_name).classes("text-lg font-semibold text-sky-400")
+                                    with ui.row().classes(
+                                        "items-center gap-1 px-3 py-1 rounded-full "
+                                        "bg-emerald-500/15 border border-emerald-500/30"
+                                    ):
+                                        ui.label(f"♻️ Self: {summary['self_sufficiency_pct']:.2f}%").classes("text-xs font-semibold text-emerald-300 value-num")
                                         add_hint("Self-sufficiency: % of consumption covered by own generation (PV + battery) instead of grid. Formula: (PV + battery - Grid import + Grid export) / Load × 100.")
+
+                                # Metric chips grid (2 cols mobile, 3 cols desktop so kWh never wraps awkwardly)
+                                with ui.element("div").classes("grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 w-full"):
+                                    metrics = [
+                                        (f"☀️ PV: {summary['pv']:.2f} kWh", "Total solar energy produced (kWh) — trapezoidal integration of PV power over the period.", "text-amber-300"),
+                                        (f"🔋 Bat used: {summary['battery_discharge']:.2f} kWh", "Total energy discharged from battery (kWh) — only negative battery power integrated.", "text-emerald-300"),
+                                        (f"🔋 Bat charged: {summary['battery_charge']:.2f} kWh", "Total energy charged into battery (kWh) — only positive battery power integrated.", "text-cyan-300"),
+                                        (f"⬇️ Grid in: {summary['grid_import']:.2f} kWh", "Total energy imported from the grid (kWh).", "text-sky-300"),
+                                        (f"⬆️ Grid out: {summary['grid_export']:.2f} kWh", "Total energy exported to the grid (kWh).", "text-rose-300"),
+                                        (f"🏠 Load: {summary['load']:.2f} kWh", "Total household consumption (kWh) — trapezoidal integration of load power.", "text-orange-300"),
+                                    ]
+                                    for text_val, tip, color_cls in metrics:
+                                        with ui.row().classes(
+                                            "items-center justify-between gap-2 px-3 py-2 rounded-lg "
+                                            "bg-slate-900/70 border border-slate-800/90 flex-nowrap"
+                                        ):
+                                            ui.label(text_val).classes(f"text-xs sm:text-sm font-medium value-num whitespace-nowrap {color_cls}")
+                                            add_hint(tip)
+
                                 cost = round(summary['grid_import'] * buy_pln, 2)
                                 revenue = round(summary['grid_export'] * sell_pln, 2)
                                 net = round(cost - revenue, 2)
-                                with ui.row().classes("items-center text-xs text-gray-400 mt-1"):
-                                    ui.label(f"💰 Est. cost {cost:.2f} PLN • revenue {revenue:.2f} PLN • net {net:+.2f} PLN")
-                                    add_hint("Cost = Grid import × buy price. Revenue = Grid export × sell price. Net = revenue − cost.")
+                                net_cls = "text-emerald-400" if net <= 0 else "text-slate-300"
+                                with ui.row().classes("items-center justify-between pt-2 border-t border-slate-800/80 flex-wrap gap-2"):
+                                    with ui.row().classes("items-center gap-1"):
+                                        ui.label(f"💰 Est. cost {cost:.2f} PLN • revenue {revenue:.2f} PLN • net {net:+.2f} PLN").classes(f"text-xs font-medium value-num {net_cls}")
+                                        add_hint("Cost = Grid import × buy price. Revenue = Grid export × sell price. Net cost = cost − revenue (negative means net credit).")
                 except Exception as render_err:
-                    # Guard against client deleted during nav (pre-existing NiceGUI issue with drawer + async loads)
                     logger.debug(f"summary content render skipped (client stale): {render_err}")
 
-            # Defer the load to allow NiceGUI context to settle (helps with client deleted during nav from drawer)
-            # use root defer
             global _summary_defer_pending, _pending_summary_load
             _summary_defer_pending = True
             _pending_summary_load = load_all
@@ -2619,31 +2836,37 @@ async def show_raw_data():
     global period_energy_chart1, period_energy_chart2, period_energy_chart3
     on_dashboard = False
     on_charts = False
+    _set_active_nav("raw")
     period_energy_chart1 = period_energy_chart2 = period_energy_chart3 = None
     if main_content is None:
         main_content = ui.column().classes("w-full")
     main_content.clear()
     with main_content:
-        with ui.column().classes("w-full p-4"):
-            ui.label("Raw Measurements").classes("text-3xl font-bold mb-2")
+        with ui.column().classes("w-full max-w-[1600px] mx-auto px-4 sm:px-6 py-5 gap-4"):
+            with ui.row().classes("w-full items-center justify-between flex-wrap gap-3"):
+                with ui.column().classes("gap-0.5"):
+                    ui.label("Raw Measurements").classes("text-2xl sm:text-3xl font-bold tracking-tight text-slate-50")
+                    ui.label("Latest 300 telemetry samples stored in SQLite").classes("text-xs sm:text-sm text-slate-400")
 
-            table_container = ui.column().classes("w-full")
+                actions_row = ui.row().classes("gap-2")
+
+            table_container = ui.element("div").classes("sigen-card p-3 w-full overflow-x-auto")
 
             async def load_table():
                 rows = await get_recent_raw(300)
                 table_container.clear()
                 if not rows:
                     with table_container:
-                        ui.label("No data yet.").classes("text-gray-400")
+                        ui.label("No data yet.").classes("text-slate-400 p-4")
                     return
 
                 columns = [
-                    {"name": "timestamp", "label": "Timestamp", "field": "timestamp", "sortable": True},
-                    {"name": "soc", "label": "SOC %", "field": "soc"},
-                    {"name": "pv_power", "label": "PV kW", "field": "pv_power"},
-                    {"name": "battery_power", "label": "Battery kW", "field": "battery_power"},
-                    {"name": "grid_power", "label": "Grid kW", "field": "grid_power"},
-                    {"name": "load_power", "label": "Load kW", "field": "load_power"},
+                    {"name": "timestamp", "label": "Timestamp", "field": "timestamp", "sortable": True, "align": "left"},
+                    {"name": "soc", "label": "SOC %", "field": "soc", "sortable": True},
+                    {"name": "pv_power", "label": "PV kW", "field": "pv_power", "sortable": True},
+                    {"name": "battery_power", "label": "Battery kW", "field": "battery_power", "sortable": True},
+                    {"name": "grid_power", "label": "Grid kW", "field": "grid_power", "sortable": True},
+                    {"name": "load_power", "label": "Load kW", "field": "load_power", "sortable": True},
                     {"name": "grid_status", "label": "Status", "field": "grid_status"},
                 ]
 
@@ -2655,10 +2878,21 @@ async def show_raw_data():
                             fr["timestamp"] = _parse_stored_ts(fr["timestamp"]).astimezone().strftime("%Y-%m-%d %H:%M:%S")
                         except Exception:
                             pass
+                    if fr.get("soc") is not None:
+                        try:
+                            fr["soc"] = round(float(fr["soc"]), 1)
+                        except Exception:
+                            pass
+                    for pk in ("pv_power", "battery_power", "grid_power", "load_power"):
+                        if fr.get(pk) is not None:
+                            try:
+                                fr[pk] = round(float(fr[pk]), 3)
+                            except Exception:
+                                pass
                     formatted.append(fr)
 
                 with table_container:
-                    ui.table(columns=columns, rows=formatted, row_key="timestamp", pagination=25).classes("w-full")
+                    ui.table(columns=columns, rows=formatted, row_key="timestamp", pagination=25).props("flat dark dense").classes("w-full sigen-table")
 
             async def do_export_csv():
                 rows = await get_recent_raw(10000)
@@ -2676,12 +2910,9 @@ async def show_raw_data():
                 ui.download(csv_data.encode("utf-8"), "sigenstor_data.csv", "text/csv")
                 ui.notify("CSV exported", type="positive")
 
-            # button uses the async directly (registered in async show context)
-            # (the previous button line already references export_csv - we will override below if needed)
-
-            with ui.row().classes("gap-2 mb-3"):
-                ui.button("Export CSV", on_click=do_export_csv, icon="download").props("color=primary")
-                ui.button("Refresh", on_click=lambda: asyncio.create_task(load_table()), icon="refresh")
+            with actions_row:
+                ui.button("Export CSV", on_click=do_export_csv, icon="download").props("color=primary no-caps size=sm")
+                ui.button("Refresh", on_click=lambda: asyncio.create_task(load_table()), icon="refresh").props("outline color=primary no-caps size=sm")
 
             await load_table()
 
@@ -2692,37 +2923,38 @@ async def show_maintenance():
     global period_energy_chart1, period_energy_chart2, period_energy_chart3
     on_dashboard = False
     on_charts = False
+    _set_active_nav("maintenance")
     period_energy_chart1 = period_energy_chart2 = period_energy_chart3 = None
     if main_content is None:
         main_content = ui.column().classes("w-full")
     main_content.clear()
     with main_content:
-        with ui.column().classes("w-full p-4 gap-6"):
-            ui.label("Maintenance & Aggregation History").classes("text-3xl font-bold")
+        with ui.column().classes("w-full max-w-[1600px] mx-auto px-4 sm:px-6 py-5 gap-5"):
+            with ui.row().classes("w-full items-center justify-between flex-wrap gap-3"):
+                with ui.column().classes("gap-0.5"):
+                    ui.label("Maintenance & Aggregation History").classes("text-2xl sm:text-3xl font-bold tracking-tight text-slate-50")
+                    ui.label("Incremental daily energy & coarse power downsampling status").classes("text-xs sm:text-sm text-slate-400")
+                buttons_container = ui.row().classes("gap-2")
 
-            # Status header (top)
-            status_container = ui.row().classes("gap-4 items-center flex-wrap")
-            # Buttons placed directly above the recent runs table (user requirement)
-            buttons_container = ui.row().classes("gap-2 mb-2")
-            runs_container = ui.column().classes("w-full")
-            chart_container = ui.column().classes("w-full")
+            status_container = ui.element("div").classes("sigen-card p-4 w-full flex flex-wrap gap-2.5 items-center")
+            runs_container = ui.element("div").classes("sigen-card p-4 w-full flex flex-col gap-3")
+            chart_container = ui.element("div").classes("sigen-card p-4 w-full flex flex-col gap-2")
 
             async def force_run():
                 ui.notify("Forcing aggregation run (raw data preserved)...", type="info")
                 try:
-                    n = await aggregate_old_data()
-                    ui.notify(f"Aggregation completed. (raw input untouched)", type="positive")
+                    await aggregate_old_data()
+                    ui.notify("Aggregation completed. (raw input untouched)", type="positive")
                     await load_maintenance_data()
                 except Exception as e:
                     ui.notify(f"Force run failed: {e}", type="negative")
 
             with buttons_container:
-                ui.button("Refresh", on_click=lambda: asyncio.create_task(load_maintenance_data()), icon="refresh").props("size=sm")
-                ui.button("Force Run Now", on_click=force_run, icon="play_arrow").props("size=sm outline")
+                ui.button("Refresh", on_click=lambda: asyncio.create_task(load_maintenance_data()), icon="refresh").props("size=sm no-caps color=primary")
+                ui.button("Force Run Now", on_click=force_run, icon="play_arrow").props("size=sm outline no-caps color=primary")
 
             async def load_maintenance_data():
                 runs = await get_aggregation_runs(100)
-                # Status
                 status_container.clear()
                 with status_container:
                     if runs:
@@ -2738,35 +2970,33 @@ async def show_maintenance():
                         buckets = last.get("buckets_created", 0) or 0
                         stat = last.get("status", "success")
 
-                        ui.badge(f"Last run: {last_str}", color="primary")
-                        ui.badge(f"Duration: {duration:.2f}s", color="secondary")
-                        ui.badge(f"Rows: {processed}", color="info")
-                        ui.badge(f"Buckets: {buckets}", color="info")
+                        ui.badge(f"Last run: {last_str}", color="primary").classes("px-2.5 py-1 text-xs")
+                        ui.badge(f"Duration: {duration:.2f}s", color="secondary").classes("px-2.5 py-1 text-xs")
+                        ui.badge(f"Rows: {processed}", color="info").classes("px-2.5 py-1 text-xs")
+                        ui.badge(f"Buckets: {buckets}", color="info").classes("px-2.5 py-1 text-xs")
                         color = "positive" if stat == "success" else "negative"
-                        ui.badge(f"Status: {stat}", color=color)
+                        ui.badge(f"Status: {stat}", color=color).classes("px-2.5 py-1 text-xs")
 
-                        # Simple health check: last run < 2 hours ago?
                         try:
                             last_dt2 = _parse_stored_ts(last_time).astimezone()
                             age_h = (datetime.now(timezone.utc) - last_dt2).total_seconds() / 3600
                             health = "Healthy" if age_h < 2 else "Stale"
                             hcolor = "positive" if age_h < 2 else "warning"
-                            ui.badge(f"Health: {health} (age {age_h:.1f}h)", color=hcolor)
+                            ui.badge(f"Health: {health} (age {age_h:.1f}h)", color=hcolor).classes("px-2.5 py-1 text-xs")
                         except Exception:
                             pass
                     else:
-                        ui.badge("No runs recorded yet", color="warning")
+                        ui.badge("No runs recorded yet", color="warning").classes("px-2.5 py-1 text-xs")
 
-                # Table
                 runs_container.clear()
                 with runs_container:
-                    ui.label("Recent Aggregation Runs").classes("text-xl font-semibold mt-4")
+                    ui.label("Recent Aggregation Runs").classes("text-lg font-semibold text-slate-100")
                     if not runs:
-                        ui.label("No aggregation runs logged yet.").classes("text-gray-400")
+                        ui.label("No aggregation runs logged yet.").classes("text-slate-400")
                         return
 
                     columns = [
-                        {"name": "run_timestamp", "label": "Run Time", "field": "run_timestamp", "sortable": True},
+                        {"name": "run_timestamp", "label": "Run Time", "field": "run_timestamp", "sortable": True, "align": "left"},
                         {"name": "duration_seconds", "label": "Duration (s)", "field": "duration_seconds"},
                         {"name": "rows_processed", "label": "Rows Processed", "field": "rows_processed"},
                         {"name": "buckets_created", "label": "Agg rows (power_agg)", "field": "buckets_created"},
@@ -2792,17 +3022,15 @@ async def show_maintenance():
                                 pass
                         formatted.append(fr)
 
-                    ui.table(columns=columns, rows=formatted, row_key="run_timestamp", pagination=20).classes("w-full")
+                    ui.table(columns=columns, rows=formatted, row_key="run_timestamp", pagination=20).props("flat dark dense").classes("w-full sigen-table")
 
-                # Chart
                 chart_container.clear()
                 with chart_container:
-                    ui.label("Aggregation Activity Over Time").classes("text-xl font-semibold mt-4")
+                    ui.label("Aggregation Activity Over Time").classes("text-lg font-semibold text-slate-100")
                     if len(runs) < 2:
-                        ui.label("Need more runs for a chart.").classes("text-gray-400")
+                        ui.label("Need more runs for a chart.").classes("text-slate-400 text-sm")
                         return
 
-                    # reverse for chronological
                     runs_sorted = sorted(runs, key=lambda x: x.get("run_timestamp", ""))
                     try:
                         times = []
@@ -2821,22 +3049,25 @@ async def show_maintenance():
                         fig = go.Figure()
                         fig.add_trace(go.Scatter(
                             x=times, y=rows_p, name="Rows Processed",
-                            mode="lines+markers", line=dict(color="#2196f3")
+                            mode="lines+markers", line=dict(color="#38bdf8", width=2),
                         ))
                         fig.add_trace(go.Scatter(
                             x=times, y=buckets_c, name="Agg rows updated",
-                            mode="lines+markers", line=dict(color="#4caf50")
+                            mode="lines+markers", line=dict(color="#10b981", width=2),
                         ))
                         fig.update_layout(
-                            title="Aggregation Runs (daily + power aggs)",
-                            xaxis_title="Time",
+                            xaxis_title="",
                             yaxis_title="Count",
-                            height=280,
-                            paper_bgcolor="#1e1e1e",
-                            plot_bgcolor="#1e1e1e",
-                            font=dict(color="#ddd", size=11),
-                            margin=dict(t=30, b=10, l=50, r=10),
-                            legend=dict(orientation="h", y=-0.2)
+                            height=270,
+                            paper_bgcolor="rgba(0,0,0,0)",
+                            plot_bgcolor="rgba(0,0,0,0)",
+                            font=dict(color=CHART_TEXT_COLOR, size=11, family=CHART_FONT_FAMILY),
+                            margin=dict(t=16, b=32, l=50, r=12),
+                            legend=dict(orientation="h", y=-0.18, x=0.5, xanchor="center", bgcolor="rgba(0,0,0,0)"),
+                            xaxis=dict(gridcolor=CHART_GRID_COLOR, tickfont=dict(color=CHART_MUTED_COLOR)),
+                            yaxis=dict(gridcolor=CHART_GRID_COLOR, tickfont=dict(color=CHART_MUTED_COLOR)),
+                            hovermode="x unified",
+                            hoverlabel=CHART_HOVER,
                         )
                         ui.plotly(fig).classes("w-full")
                     except Exception as chart_err:
@@ -2850,35 +3081,45 @@ def show_settings():
     global period_energy_chart1, period_energy_chart2, period_energy_chart3
     on_dashboard = False
     on_charts = False
+    _set_active_nav("settings")
     period_energy_chart1 = period_energy_chart2 = period_energy_chart3 = None
     if main_content is None:
         main_content = ui.column().classes("w-full")
     main_content.clear()
     with main_content:
-        # Professional, compact settings form.
-        # Tight grid on desktop (no huge empty space, fields packed nicely side-by-side).
-        # On mobile wraps cleanly. Centered container.
-        with ui.column().classes("w-full p-4 max-w-[820px] mx-auto"):
-            ui.label("Settings").classes("text-3xl font-bold mb-4")
+        with ui.column().classes("w-full max-w-[880px] mx-auto px-4 sm:px-6 py-5 gap-5"):
+            with ui.column().classes("gap-0.5"):
+                ui.label("Settings").classes("text-2xl sm:text-3xl font-bold tracking-tight text-slate-50")
+                ui.label("Modbus TCP connection, polling cadence, battery capacity & tariff rates").classes("text-xs sm:text-sm text-slate-400")
 
             cfg = load_config()
 
-            # Compact side-by-side grids on desktop; wrap on narrow. max-w on inputs to avoid spread.
-            with ui.grid(columns=3).classes("gap-3 w-full"):
-                ip = ui.input("SigenStor IP", value=cfg["ip"]).props("filled dense").classes("col-span-1").style("max-width: 240px")
-                port = ui.number("Port", value=cfg["port"], min=1, max=65535).props("filled dense").classes("col-span-1").style("max-width: 140px")
-                slave = ui.number("Slave ID", value=cfg["slave_id"], min=1, max=247).props("filled dense").classes("col-span-1").style("max-width: 140px")
+            # Connection card
+            with ui.element("div").classes("sigen-card p-5 w-full flex flex-col gap-4"):
+                with ui.row().classes("items-center gap-2"):
+                    ui.icon("lan").classes("text-lg text-sky-400")
+                    ui.label("Modbus TCP Connection").classes("text-base font-semibold text-slate-100")
 
-            # Two col for other numeric settings
-            with ui.grid(columns=2).classes("gap-3 w-full mt-2"):
-                interval = ui.number("Poll interval (s)", value=cfg["poll_interval"], min=2, max=300).props("filled dense").style("max-width: 180px")
-                bat_cap = ui.number("Battery capacity (kWh)", value=cfg.get("battery_capacity_kwh", 18.0), min=0, step=0.1).props("filled dense").style("max-width: 180px")
+                with ui.element("div").classes("grid grid-cols-1 sm:grid-cols-3 gap-3 w-full"):
+                    ip = ui.input("SigenStor IP", value=cfg["ip"]).props("outlined dense dark")
+                    port = ui.number("Port", value=cfg["port"], min=1, max=65535).props("outlined dense dark")
+                    slave = ui.number("Slave ID", value=cfg["slave_id"], min=1, max=247).props("outlined dense dark")
 
-            with ui.grid(columns=2).classes("gap-3 w-full mt-2"):
-                buy_price = ui.number("Buy price (grosze/kWh)", value=cfg.get("buy_price_grosze", 75), min=0, step=1).props("filled dense").style("max-width: 180px")
-                sell_price = ui.number("Sell price (grosze/kWh)", value=cfg.get("sell_price_grosze", 35), min=0, step=1).props("filled dense").style("max-width: 180px")
+                with ui.element("div").classes("grid grid-cols-1 sm:grid-cols-2 gap-3 w-full"):
+                    interval = ui.number("Poll interval (s)", value=cfg["poll_interval"], min=2, max=300).props("outlined dense dark")
+                    bat_cap = ui.number("Battery capacity (kWh)", value=cfg.get("battery_capacity_kwh", 18.0), min=0, step=0.1).props("outlined dense dark")
 
-            ui.label("Tip: Prices in grosze (1 PLN = 100 grosze). Battery capacity is usable kWh.").classes("text-xs text-gray-400 mt-1")
+            # Tariff card
+            with ui.element("div").classes("sigen-card p-5 w-full flex flex-col gap-4"):
+                with ui.row().classes("items-center gap-2"):
+                    ui.icon("payments").classes("text-lg text-emerald-400")
+                    ui.label("Electricity Tariff").classes("text-base font-semibold text-slate-100")
+
+                with ui.element("div").classes("grid grid-cols-1 sm:grid-cols-2 gap-3 w-full"):
+                    buy_price = ui.number("Buy price (grosze/kWh)", value=cfg.get("buy_price_grosze", 75), min=0, step=1).props("outlined dense dark")
+                    sell_price = ui.number("Sell price (grosze/kWh)", value=cfg.get("sell_price_grosze", 35), min=0, step=1).props("outlined dense dark")
+
+                ui.label("Tip: Prices in grosze (1 PLN = 100 grosze). Battery capacity is usable kWh.").classes("text-xs text-slate-400")
 
             async def test_conn():
                 test_client = SigenModbusClient(ip.value, int(port.value), int(slave.value))
@@ -2904,17 +3145,18 @@ def show_settings():
                 await start_poller()
                 ui.notify("Poller restarted with new settings", type="positive")
 
-            with ui.row().classes("gap-2 mt-4"):
-                ui.button("Test Connection", on_click=test_conn, icon="network_check").props("color=secondary")
-                ui.button("Save Config", on_click=save_and_apply, icon="save").props("color=primary")
+            with ui.row().classes("gap-3"):
+                ui.button("Test Connection", on_click=test_conn, icon="network_check").props("outline color=primary no-caps")
+                ui.button("Save Config", on_click=save_and_apply, icon="save").props("color=primary no-caps")
 
-            ui.separator().classes("my-6")
-
-            ui.label("Modbus Register Map (read-only, extendable in code)").classes("font-semibold")
-            with ui.element("pre").classes("text-xs bg-[#111827] p-3 rounded overflow-auto"):
-                ui.html("<code>" + json.dumps(REGISTERS, indent=2) + "</code>")
-
-            ui.label("Tip: Edit REGISTERS dict in main.py to add more values (PV strings, temps, etc).").classes("text-xs text-gray-400 mt-1")
+            # Register map card
+            with ui.element("div").classes("sigen-card p-5 w-full flex flex-col gap-2"):
+                with ui.row().classes("items-center justify-between"):
+                    ui.label("Modbus Register Map (read-only, extendable in code)").classes("font-semibold text-slate-100")
+                    ui.label(f"{len(REGISTERS)} registers").classes("text-xs text-slate-400")
+                with ui.element("pre").classes("text-xs bg-slate-950/80 border border-slate-800 p-3.5 rounded-xl overflow-auto text-slate-300"):
+                    ui.html("<code>" + json.dumps(REGISTERS, indent=2) + "</code>")
+                ui.label("Tip: Edit REGISTERS dict in main.py to add more values (PV strings, temps, etc).").classes("text-xs text-slate-400")
 
 
 # =============================================================================
@@ -2962,14 +3204,83 @@ async def on_shutdown():
 # =============================================================================
 
 if __name__ in {"__main__", "__mp_main__"}:
-    # Global nicer fonts (modern sans, similar to premium UIs)
+    # Global modern dark-slate design system
+    ui.colors(primary="#0ea5e9", secondary="#10b981", accent="#38bdf8", dark="#0b1120", positive="#10b981", negative="#ef4444", info="#38bdf8", warning="#f59e0b")
     ui.add_head_html('''
     <style>
     :root {
-      --app-font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --app-font: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+    body, .q-page, .q-page-container {
+      background-color: #090d16 !important;
+      background-image: radial-gradient(ellipse 80% 45% at 50% -10%, rgba(14, 165, 233, 0.09), transparent);
+      color: #e2e8f0;
     }
     body, .q-card, .q-field, .q-item, .nicegui-plotly, .q-btn, .q-tab {
       font-family: var(--app-font) !important;
+    }
+    .sigen-header {
+      background: rgba(11, 17, 32, 0.88) !important;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+    }
+    .sigen-drawer {
+      background: #0d1321 !important;
+      border-right: 1px solid rgba(148, 163, 184, 0.14) !important;
+    }
+    .sigen-card {
+      background: linear-gradient(180deg, rgba(22, 31, 48, 0.92) 0%, rgba(15, 23, 42, 0.96) 100%);
+      border: 1px solid rgba(148, 163, 184, 0.14);
+      border-radius: 14px;
+      box-shadow: 0 4px 20px -6px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    }
+    .sigen-kpi-card {
+      transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+    }
+    .sigen-kpi-card:hover {
+      transform: translateY(-2px);
+      border-color: rgba(56, 189, 248, 0.35);
+      box-shadow: 0 10px 26px -8px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    }
+    .sigen-nav-btn {
+      border-radius: 10px !important;
+      padding: 10px 14px !important;
+      font-size: 0.92rem !important;
+      font-weight: 500 !important;
+      transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease !important;
+    }
+    .sigen-nav-btn .q-icon {
+      font-size: 1.25rem !important;
+      margin-right: 10px !important;
+    }
+    .sigen-nav-idle, .sigen-nav-idle .q-btn__content, .sigen-nav-idle .q-icon {
+      color: #94a3b8 !important;
+      border-color: transparent !important;
+    }
+    .sigen-nav-idle:hover, .sigen-nav-idle:hover .q-btn__content, .sigen-nav-idle:hover .q-icon {
+      color: #f1f5f9 !important;
+      background: rgba(148, 163, 184, 0.09) !important;
+    }
+    .sigen-nav-active, .sigen-nav-active .q-btn__content, .sigen-nav-active .q-icon {
+      color: #38bdf8 !important;
+    }
+    .sigen-nav-active {
+      background: rgba(14, 165, 233, 0.14) !important;
+      border: 1px solid rgba(56, 189, 248, 0.28) !important;
+      font-weight: 600 !important;
+    }
+    .sigen-table {
+      background: transparent !important;
+    }
+    .sigen-table thead th {
+      color: #94a3b8 !important;
+      font-weight: 600 !important;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.18) !important;
+    }
+    .sigen-table tbody td {
+      color: #e2e8f0 !important;
+      border-color: rgba(148, 163, 184, 0.08) !important;
     }
     .value-num {
       font-feature-settings: "tnum" !important;
@@ -2979,6 +3290,22 @@ if __name__ in {"__main__", "__mp_main__"}:
       font-weight: 600;
       letter-spacing: -0.01em;
     }
+    @keyframes sigenPulse {
+      0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.65); }
+      50% { opacity: 0.65; box-shadow: 0 0 0 5px rgba(52, 211, 153, 0); }
+    }
+    .sigen-pulse {
+      animation: sigenPulse 2.2s ease-in-out infinite;
+    }
+    .q-tooltip {
+      background-color: #0f172a !important;
+      border: 1px solid #334155 !important;
+      color: #e2e8f0 !important;
+      padding: 6px 10px !important;
+      border-radius: 8px !important;
+      font-size: 11px !important;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5) !important;
+    }
     </style>
     ''')
 
@@ -2986,24 +3313,17 @@ if __name__ in {"__main__", "__mp_main__"}:
     build_sidebar()
     main_content = ui.column().classes("w-full")
 
-    # Mobile menu toggle (hamburger) + title bar: ensures categories reachable on phone viewports (narrow screens).
-    # Use ui.header for proper integration with left_drawer (avoids overlay/cutoff/truncation on 390px).
-    # Clicking the menu icon toggles the left drawer which contains all nav buttons.
-    def _toggle_drawer():
-        global sidebar_drawer
-        if sidebar_drawer:
-            sidebar_drawer.toggle()
-            # update DOM attr for test proof (shipped state)
-            try:
-                open_state = 'true' if getattr(sidebar_drawer, 'value', False) else 'false'
-                sidebar_drawer.props(f'data-drawer-open="{open_state}"')
-            except:
-                pass
-    with ui.header().classes("bg-[#0f172a] text-white items-center q-pa-xs border-b border-gray-700"):
-        # Distinctive hamburger for mobile: reliable visible control that opens the category drawer.
-        # Use .menu-toggle + aria-label so verification (and users) can target the *header* control.
-        ui.button(icon="menu", on_click=_toggle_drawer).props('flat dense color=white aria-label="Open menu"').classes("menu-toggle q-mr-sm")
-        ui.label(APP_TITLE).classes("text-sm sm:text-base font-semibold")
+    # Mobile & desktop drawer toggle in header: runs purely client-side via Quasar's QDrawer
+    # instance so toggling on one client never mutates shared server state for another client.
+    drawer_toggle_js = f"() => {{ const d = getElement({sidebar_drawer.id}); if (d) d.toggle(); }}"
+    with ui.header().classes("sigen-header text-slate-100 items-center px-3 py-2"):
+        btn_menu = (
+            ui.button(icon="menu")
+            .props('flat round dense color=white aria-label="Open menu"')
+            .classes("menu-toggle q-mr-sm")
+        )
+        btn_menu.on("click", js_handler=drawer_toggle_js)
+        ui.label(APP_TITLE).classes("text-sm sm:text-base font-semibold tracking-tight text-slate-100")
 
     show_dashboard()
 

@@ -47,6 +47,7 @@
 - Global/module state for intervals, containers, and status labels can lead to None or stale closures if not rebound before use and if not guarded.
 - Multiple visits to a page can accumulate timers unless you guard creation with a flag (e.g. `_charts_auto_timer_started`).
 - Always re-test after any refactor to show_*/load functions or timer logic.
+- **Script-mode `ui.left_drawer` mobile state bleed**: Because script-mode shares a single `Drawer` instance across clients, passing `value=True` OR leaving NiceGUI's `update:modelValue` listener attached causes a desktop visit to set `model-value=True` on the server, forcing mobile clients to start unfolded. Keep `value=False`, strip `model-value` from `_props`, detach the `update:modelValue` listener, set `:breakpoint=1024 show-if-above`, and handle toggle/mobile-autoclose purely client-side via `getElement(drawer.id).toggle()` / `.hide()`.
 
 ## Other Notes
 - When user reports "X doesn't work again", the first action is to reproduce with the full run + playwright + screenshot inspection cycle.

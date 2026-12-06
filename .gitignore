@@ -28,6 +28,7 @@ screenshots/
 # Temp test files
 temp_*.py
 playwright_*.log
+$scratch/
 
 # IDE / OS
 .idea/

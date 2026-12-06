@@ -8,7 +8,7 @@ services:
 
     # Port mapping for the web UI
     ports:
-      - "8080:8080"
+      - "8085:8080"
 
     # IMPORTANT: Use the same data and logs as the standalone version
     # This ensures the SQLite DB and log files are shared and persist across container recreates/restarts
