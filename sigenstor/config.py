@@ -25,9 +25,14 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "slave_id": 247,
     "poll_interval": 2,
     "enabled": True,
-    "buy_price_grosze": 75,
-    "sell_price_grosze": 35,
+    "buy_price_grosze": 100,
+    "sell_price_grosze": 54,
+    "tariff_id": "tauron_g11",
+    "billing_mode": "net_metering_80",  # net_metering_80 | net_metering_70 | net_billing_rcem | net_billing_fixed
+    "use_rcem_sell": True,
     "battery_capacity_kwh": 18.0,
+    "eta_reserve_soc": "auto",  # "auto" (pull live SigenStor Backup/Discharge Cutoff SOC) or float 0..95
+    "opusty_initial_bank_kwh": 0.0,  # Optional starting Tauron Net-Metering kWh credit bank before DB logging began
     "power_visible": {"PV": True, "Battery": True, "Grid": True, "Load": True},
     "smoothing": 0,
     "auto_refresh_enabled": True,
@@ -213,31 +218,67 @@ def load_config() -> Dict[str, Any]:
     return cfg
 
 
-def save_config(cfg: Dict[str, Any]) -> None:
-    """Atomically write config.json via temp file + os.replace and update cache."""
+def save_config(cfg: Dict[str, Any]) -> bool:
+    """Write config.json atomically (falling back to in-place write on Docker single-file bind mounts)
+    and update the in-memory cache immediately. Returns True on success.
+    """
     global _config_cache, _config_cache_mtime_ns
+    payload = json.dumps(cfg, indent=2, ensure_ascii=False)
+    tmp_file = CONFIG_FILE.with_suffix(".json.tmp")
     try:
-        payload = json.dumps(cfg, indent=2, ensure_ascii=False)
-        tmp_file = CONFIG_FILE.with_suffix(".json.tmp")
-        tmp_file.write_text(payload, encoding="utf-8")
-        os.replace(tmp_file, CONFIG_FILE)
+        try:
+            tmp_file.write_text(payload, encoding="utf-8")
+            os.replace(tmp_file, CONFIG_FILE)
+        except OSError:
+            # Docker single-file bind mounts (`./config.json:/app/config.json`) raise
+            # EBUSY (Errno 16) on rename/replace; fall back cleanly to in-place write.
+            tmp_file.unlink(missing_ok=True)
+            with open(CONFIG_FILE, "w", encoding="utf-8") as f:
+                f.write(payload)
+                f.flush()
+                os.fsync(f.fileno())
         _config_cache = copy.deepcopy(cfg)
         try:
             _config_cache_mtime_ns = CONFIG_FILE.stat().st_mtime_ns
         except OSError:
             _config_cache_mtime_ns = None
         logger.info("Config saved")
+        return True
     except Exception as e:
+        tmp_file.unlink(missing_ok=True)
         logger.error(f"Failed to save config: {e}")
+        return False
 
 
 def get_current_prices_pln() -> Tuple[float, float]:
+    """Return active effective (buy_pln, sell_pln) respecting selected Tauron tariff & PSE RCEm."""
+    from .tariffs import get_effective_buy_price_pln, get_sell_price_at
+
     cfg = load_config()
-    buy = cfg.get("buy_price_grosze", DEFAULT_CONFIG["buy_price_grosze"])
-    sell = cfg.get("sell_price_grosze", DEFAULT_CONFIG["sell_price_grosze"])
-    return float(buy) / 100.0, float(sell) / 100.0
+    return get_effective_buy_price_pln(cfg=cfg), get_sell_price_at(cfg=cfg)
 
 
 def get_battery_capacity_kwh() -> float:
     cfg = load_config()
     return float(cfg.get("battery_capacity_kwh", DEFAULT_CONFIG["battery_capacity_kwh"]))
+
+
+def get_eta_reserve_setting(cfg: Optional[Dict[str, Any]] = None) -> Any:
+    """Return 'auto' or a float reserve SOC % (0..95)."""
+    c = cfg if cfg is not None else load_config()
+    val = c.get("eta_reserve_soc", DEFAULT_CONFIG["eta_reserve_soc"])
+    if val is None or str(val).strip().lower() == "auto":
+        return "auto"
+    try:
+        return max(0.0, min(95.0, float(val)))
+    except (TypeError, ValueError):
+        return "auto"
+
+
+def get_opusty_initial_bank_kwh(cfg: Optional[Dict[str, Any]] = None) -> float:
+    """Return optional user-configured starting Tauron Opusty credit bank (kWh)."""
+    c = cfg if cfg is not None else load_config()
+    try:
+        return max(0.0, float(c.get("opusty_initial_bank_kwh", 0.0) or 0.0))
+    except (TypeError, ValueError):
+        return 0.0

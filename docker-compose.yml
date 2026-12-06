@@ -23,7 +23,7 @@ services:
     # Environment
     environment:
       - PYTHONUNBUFFERED=1
-      # Optional: TZ=Europe/Warsaw  (adjust to your timezone)
+      - TZ=Europe/Warsaw
 
     # Networking:
     # We use standard bridge networking + port publishing for broad compatibility

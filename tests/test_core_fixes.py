@@ -189,10 +189,211 @@ def test_cost_chart_builder():
         {"timestamp": (t0 + timedelta(hours=1)).isoformat(), "grid_power": 2.0},
         {"timestamp": (t0 + timedelta(hours=2)).isoformat(), "grid_power": -2.0},
     ]
-    fig = charts.create_cost_chart(rows, buy_pln=1.0, sell_pln=0.5)
+    fig = charts.create_cost_chart(rows, buy_pln=1.0, sell_pln=0.5, tariff_id="custom", billing_mode="net_billing_fixed")
     assert fig is not None
-    # 1h @ +2kW * 1.0 PLN = +2.00 PLN (200 gr); 2nd hour avg grid = 0 -> net 200 gr
-    assert fig.data[0].y[-1] == 200
+    # 1h @ +2kW * 1.0 PLN = +2.00 PLN; 2nd hour avg grid = 0 -> net 2.00 PLN
+    assert abs(fig.data[0].y[-1] - 2.0) < 0.01, fig.data[0].y[-1]
+
+
+def test_tauron_tariffs_zones_holidays_and_comparator():
+    from datetime import date
+    from sigenstor import tariffs
+
+    # Polish statutory holidays (2026: Easter Sunday = Apr 5, Corpus Christi = Jun 4, Wigilia = Dec 24)
+    assert tariffs.is_polish_holiday(date(2026, 1, 1))
+    assert tariffs.is_polish_holiday(date(2026, 4, 6))   # Easter Monday 2026
+    assert tariffs.is_polish_holiday(date(2026, 6, 4))   # Corpus Christi 2026
+    assert tariffs.is_polish_holiday(date(2026, 12, 24)) # Wigilia
+    assert not tariffs.is_polish_holiday(date(2026, 12, 2))  # ordinary Wednesday
+
+    # G13 winter weekday afternoon peak (16:00-21:00) -> 1.50 PLN
+    z_g13_peak = tariffs.get_tariff_zone_at(datetime(2026, 12, 2, 18, 0), "tauron_g13")
+    assert z_g13_peak.key == "peak" and abs(z_g13_peak.price_pln - 1.50) < 0.001
+
+    # G13 summer weekday at 18:00 -> still off-peak (summer peak starts 19:00!)
+    z_g13_sum = tariffs.get_tariff_zone_at(datetime(2026, 7, 1, 18, 0), "tauron_g13")
+    assert z_g13_sum.key == "off_peak" and abs(z_g13_sum.price_pln - 0.63) < 0.001
+
+    # G12w on Sunday -> always off-peak (0.72 PLN)
+    z_g12w_sun = tariffs.get_tariff_zone_at(datetime(2026, 12, 6, 10, 0), "tauron_g12w")
+    assert z_g12w_sun.key == "off_peak" and abs(z_g12w_sun.price_pln - 0.72) < 0.001
+
+    # PSE RCEm Oct 2026 = 439.78 PLN/MWh * 1.23 = 0.5409 PLN/kWh
+    rcem_oct = tariffs.get_rcem_sell_price_pln(datetime(2026, 10, 15, 12, 0), use_deposit_factor=True)
+    assert abs(rcem_oct - 0.5409) < 0.002, rcem_oct
+
+    # Comparator: night-heavy user should find G13 cheapest!
+    night_buckets = [
+        {"dt_local": datetime(2026, 12, 2, 2, 0), "grid_import_kwh": 10.0, "grid_export_kwh": 0.0, "load_kwh": 10.0},
+        {"dt_local": datetime(2026, 12, 6, 14, 0), "grid_import_kwh": 10.0, "grid_export_kwh": 0.0, "load_kwh": 10.0},
+    ]
+    cmp_res = tariffs.compare_tauron_tariffs_from_hourly(night_buckets, billing_mode="net_metering_80")
+    assert cmp_res[0]["tariff_id"] == "tauron_g13", f"Expected G13 cheapest for night/weekend usage, got {cmp_res}"
+
+    # Net-Metering 80%: export 10 kWh in morning peak (0.91) -> 8 kWh credit;
+    # import 10 kWh in afternoon peak (1.50) -> 8 kWh offset, only 2 kWh billed at 1.50 = 3.00 PLN!
+    nm_buckets = [
+        {"dt_local": datetime(2026, 12, 2, 10, 0), "grid_import_kwh": 0.0, "grid_export_kwh": 10.0, "load_kwh": 0.0},
+        {"dt_local": datetime(2026, 12, 2, 18, 0), "grid_import_kwh": 10.0, "grid_export_kwh": 0.0, "load_kwh": 10.0},
+    ]
+    nm_fin = tariffs.compute_hourly_tou_financials(nm_buckets, tariff_id="tauron_g13", billing_mode="net_metering_80")
+    assert nm_fin["is_net_metering"] is True
+    assert abs(nm_fin["offset_kwh"] - 8.0) < 0.01, nm_fin
+    assert abs(nm_fin["net_bill_pln"] - 3.0) < 0.02, nm_fin
+    assert abs(nm_fin["savings_pln"] - 12.0) < 0.02, nm_fin
+
+
+def test_battery_eta_and_svg_flow():
+    eta_dis = analytics.compute_battery_eta(soc=60.0, battery_power=-1.8, capacity_kwh=18.0, reserve_soc=10.0)
+    # Usable above 10% = 50% * 18 = 9 kWh / 1.8 kW = 5.0 hours
+    assert eta_dis["mode"] == "discharging" and abs(eta_dis["hours"] - 5.0) < 0.05
+
+    eta_ch = analytics.compute_battery_eta(soc=50.0, battery_power=3.0, capacity_kwh=18.0)
+    # Remaining = 9 kWh / 3 kW = 3.0 hours
+    assert eta_ch["mode"] == "charging" and abs(eta_ch["hours"] - 3.0) < 0.05
+
+    svg = charts.render_energy_flow_svg(73.7, 3.2, 1.5, -0.4, 1.3, 0, 18.0)
+    assert "<svg" in svg and "73.7%" in svg and "3.20 kW" in svg and "1.50 kW →" in svg
+
+
+def test_past_period_queries_hourly_and_monthly_chart() -> None:
+    """Past-period explorer: energy_hourly, get_available_months, get_daily_range,
+    get_monthly_overview, get_hourly_energy_range, high_res=True raw read, >45d hourly downsample,
+    and create_monthly_overview_chart (Opusty credit bank & Net-Billing).
+    """
+    async def _run() -> None:
+        with tempfile.TemporaryDirectory() as td:
+            dbp = Path(td) / "past.db"
+            await db.init_db(db_file=dbp)
+
+            # Seed synthetic raw readings in July 2026 (2 days, 20-min intervals) & Aug 2026
+            rows = []
+            for day in (15, 16):
+                for h in range(24):
+                    for m in (0, 20, 40):
+                        ts = datetime(2026, 7, day, h, m, tzinfo=timezone.utc).isoformat()
+                        pv = 5.0 if 8 <= h <= 16 else 0.0
+                        load = 1.0
+                        grid = load - pv  # negative = export during day, positive = import at night
+                        rows.append((ts, 80.0, pv, 0.0, grid, load, 500.0, 35.0, 0, 10.0, 10.0))
+            for h in range(24):
+                ts = datetime(2026, 8, 10, h, 0, tzinfo=timezone.utc).isoformat()
+                rows.append((ts, 50.0, 1.0, 0.0, 1.5, 2.5, 500.0, 32.0, 0, 10.0, 10.0))
+            conn = sqlite3.connect(dbp)
+            try:
+                conn.executemany(
+                    """INSERT INTO measurements (
+                           timestamp, soc, pv_power, battery_power, grid_power, load_power,
+                           battery_voltage, inverter_temp, grid_status,
+                           battery_max_charge_power, battery_max_discharge_power
+                       ) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                    rows,
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+            # Run maintenance -> populates energy_daily, power_agg, energy_hourly
+            await db.aggregate_old_data(db_file=dbp)
+
+            months = await db.get_available_months(db_file=dbp)
+            assert "2026-07" in months and "2026-08" in months, f"missing months: {months}"
+
+            july_days = await db.get_daily_range("2026-07-01", "2026-07-31", db_file=dbp)
+            assert len(july_days) == 2
+            assert july_days[0]["date"] == "2026-07-15" and july_days[0]["pv"] > 30.0
+            assert july_days[0]["grid_export"] > 25.0
+
+            monthly = await db.get_monthly_overview(12, db_file=dbp)
+            ym_map = {r["month"]: r for r in monthly}
+            assert "2026-07" in ym_map and "2026-08" in ym_map
+            assert ym_map["2026-07"]["pv"] > 60.0
+
+            # Hourly lookup reads energy_hourly fast
+            s_jul = datetime(2026, 7, 15, 0, 0, tzinfo=timezone.utc)
+            e_jul = datetime(2026, 7, 16, 23, 59, tzinfo=timezone.utc)
+            hourly = await db.get_hourly_energy_range(s_jul, e_jul, db_file=dbp)
+            assert len(hourly) == 48, f"expected 48 hourly rows, got {len(hourly)}"
+            assert sum(b["grid_export_kwh"] for b in hourly) > 50.0
+
+            # High-res raw toggle on a single past day (<=48h) returns all 3*24=72 raw rows
+            s_day = datetime(2026, 7, 15, 0, 0, tzinfo=timezone.utc)
+            e_day = datetime(2026, 7, 15, 23, 59, tzinfo=timezone.utc)
+            raw_hi = await db.get_composite_readings_range(s_day, e_day, db_file=dbp, high_res=True)
+            assert len(raw_hi) == 72, f"expected 72 raw rows, got {len(raw_hi)}"
+
+            # >45 day span returns hourly downsampled rows (48 July hrs + 24 Aug hrs = 72)
+            long_pts = await db.get_composite_readings_range(
+                datetime(2026, 7, 1, 0, 0, tzinfo=timezone.utc),
+                datetime(2026, 9, 1, 0, 0, tzinfo=timezone.utc),
+                db_file=dbp,
+            )
+            assert len(long_pts) == 72, f"expected 72 hourly pts over >45d, got {len(long_pts)}"
+
+            # Monthly overview chart: Net-Metering Opusty credit bank vs Net-Billing Self-Sufficiency
+            fig_nm = charts.create_monthly_overview_chart(monthly, nm_ratio=0.80)
+            trace_names_nm = [t.name for t in fig_nm.data]
+            assert any("Opusty Credit Bank" in n for n in trace_names_nm), trace_names_nm
+            fig_nb = charts.create_monthly_overview_chart(monthly, nm_ratio=None)
+            trace_names_nb = [t.name for t in fig_nb.data]
+            assert any("Self-sufficiency" in n for n in trace_names_nb), trace_names_nb
+
+    asyncio.run(_run())
+
+
+def test_eta_sigenstor_limits_and_opusty_carryover_alignment() -> None:
+    """Verify SigenStor ESS limit resolution (40046 Backup / 40048 Discharge Cutoff),
+    daily-aligned hourly Opusty math (July +4.7 kWh banked, not +0.1 kWh), and cross-month Opusty bank carry-over.
+    """
+    from sigenstor import tariffs
+
+    lims = {"backup_soc": 40.0, "charge_cutoff_soc": 95.0, "discharge_cutoff_soc": 10.0}
+    # Auto on-grid -> uses Backup SOC (40%)
+    t_on = analytics.resolve_eta_targets(grid_status=0, ess_limits=lims, eta_reserve_setting="auto")
+    assert t_on["reserve_soc"] == 40.0 and t_on["charge_target_soc"] == 95.0
+    # Auto off-grid -> uses Discharge Cut-Off SOC (10%)
+    t_off = analytics.resolve_eta_targets(grid_status=1, ess_limits=lims, eta_reserve_setting="auto")
+    assert t_off["reserve_soc"] == 10.0
+    # Manual override -> respects user choice (20%)
+    t_man = analytics.resolve_eta_targets(grid_status=0, ess_limits=lims, eta_reserve_setting=20)
+    assert t_man["reserve_soc"] == 20.0 and t_man["mode"] == "manual"
+
+    eta_40 = analytics.compute_battery_eta(soc=60.0, battery_power=-1.8, capacity_kwh=18.0, reserve_soc=40.0)
+    # Usable 20% of 18 kWh = 3.6 kWh / 1.8 kW = 2.0h
+    assert abs(eta_40["hours"] - 2.0) < 0.05 and eta_40["target_pct"] == 40.0
+
+    # Daily-aligned hourly Opusty math: hourly overcounts import 197.8 vs exact daily 194.02, export 247.3 vs 248.40
+    tz = analytics.get_local_tz()
+    hourly_jul = [
+        {"dt_local": datetime(2026, 7, 15, 2, 0, tzinfo=tz), "grid_import_kwh": 197.8, "grid_export_kwh": 0.0, "load_kwh": 200.0},
+        {"dt_local": datetime(2026, 7, 15, 12, 0, tzinfo=tz), "grid_import_kwh": 0.0, "grid_export_kwh": 247.3, "load_kwh": 277.0},
+    ]
+    exact_jul = {"grid_import": 194.02, "grid_export": 248.40, "load": 477.76}
+    fin_jul = tariffs.compute_hourly_tou_financials(
+        hourly_jul, tariff_id="tauron_g13", billing_mode="net_metering_80", exact_totals=exact_jul
+    )
+    assert fin_jul["net_bill_pln"] == 0.0
+    # 248.40 * 0.80 - 194.02 = 198.72 - 194.02 = 4.70 kWh banked!
+    assert abs(fin_jul["banked_credit_kwh"] - 4.70) < 0.05, f"expected 4.70 banked, got {fin_jul['banked_credit_kwh']}"
+
+    # Cross-month Opusty credit bank carry-over into October
+    monthly_rows = [
+        {"month": "2026-07", "grid_import": 194.02, "grid_export": 248.40},
+        {"month": "2026-08", "grid_import": 159.69, "grid_export": 186.53},
+        {"month": "2026-09", "grid_import": 171.09, "grid_export": 84.65},
+        {"month": "2026-10", "grid_import": 467.56, "grid_export": 28.76},
+    ]
+    # Suppose user had 1000 kWh banked from spring before July
+    carry_oct = tariffs.compute_opusty_bank_before_month("2026-10", monthly_rows, nm_ratio=0.80, initial_bank_kwh=1000.0)
+    assert carry_oct > 800.0, f"expected >800 kWh carry into Oct, got {carry_oct}"
+    hourly_oct = [
+        {"dt_local": datetime(2026, 10, 15, 18, 0, tzinfo=tz), "grid_import_kwh": 467.56, "grid_export_kwh": 28.76, "load_kwh": 722.23},
+    ]
+    fin_oct = tariffs.compute_hourly_tou_financials(
+        hourly_oct, tariff_id="tauron_g13", billing_mode="net_metering_80", carry_in_credit_kwh=carry_oct
+    )
+    assert fin_oct["net_bill_pln"] == 0.0, f"carry-over bank should cover Oct bill, got {fin_oct['net_bill_pln']}"
+    assert fin_oct["carry_used_kwh"] > 400.0 and fin_oct["banked_credit_kwh"] > 350.0
 
 
 if __name__ == "__main__":
@@ -212,4 +413,12 @@ if __name__ == "__main__":
     print("PASS legacy migration, backfill & hybrid summary")
     test_cost_chart_builder()
     print("PASS cost chart builder")
+    test_tauron_tariffs_zones_holidays_and_comparator()
+    print("PASS tauron tariffs, holidays, RCEm & comparator")
+    test_battery_eta_and_svg_flow()
+    print("PASS battery ETA & animated SVG flow")
+    test_past_period_queries_hourly_and_monthly_chart()
+    print("PASS past-period queries, energy_hourly & monthly overview chart")
+    test_eta_sigenstor_limits_and_opusty_carryover_alignment()
+    print("PASS SigenStor ETA limits, Opusty carry-over & daily-hourly alignment")
     print("ALL CORE FIX TESTS PASSED")

@@ -4,8 +4,8 @@ FROM python:3.12-slim
 # Set working directory
 WORKDIR /app
 
-# Install system dependencies (if needed for some libs)
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Install system dependencies (tzdata ensures accurate Europe/Warsaw DST & Tauron ToU zones)
+RUN apt-get update && apt-get install -y --no-install-recommends tzdata \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy requirements first for better caching

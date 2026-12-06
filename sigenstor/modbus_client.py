@@ -197,6 +197,34 @@ class SigenModbusClient:
             raw=dict(data),
         )
 
+    async def read_ess_limits(self) -> Optional[Dict[str, Optional[float]]]:
+        """Read-only fetch of Sigenergy Plant ESS SOC limits (holding registers 40046-40048, scale 0.1%).
+          - 40046: Backup SOC (grid-tied discharge floor reserved for outage backup)
+          - 40047: Charge Cut-Off SOC
+          - 40048: Discharge Cut-Off SOC
+        Never tears down the connection on an unsupported register exception.
+        """
+        if not self.client or not self.connected:
+            return None
+        try:
+            rr = await self.client.read_holding_registers(
+                address=40046, count=3, device_id=self.slave_id
+            )
+            if rr.isError() or len(rr.registers) < 3:
+                return None
+            vals = [round(float(r) * 0.1, 1) for r in rr.registers[:3]]
+            backup_soc = vals[0] if 0.0 <= vals[0] <= 100.0 else None
+            charge_soc = vals[1] if 0.0 <= vals[1] <= 100.0 else None
+            disch_soc = vals[2] if 0.0 <= vals[2] <= 100.0 else None
+            return {
+                "backup_soc": backup_soc,
+                "charge_cutoff_soc": charge_soc,
+                "discharge_cutoff_soc": disch_soc,
+            }
+        except Exception as e:
+            logger.debug(f"ESS limits read skipped: {e}")
+            return None
+
     async def test_connection(self, timeout: float = 6.0) -> Tuple[bool, str]:
         """Quick bounded test: connect and read SOC."""
         async def _probe() -> Tuple[bool, str]:

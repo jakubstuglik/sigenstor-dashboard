@@ -1,6 +1,7 @@
 """Background Modbus poller & hourly incremental maintenance lifecycle manager."""
 import asyncio
-from typing import Optional
+import time
+from typing import Dict, Optional
 
 from .config import load_config, logger
 from .db import aggregate_old_data, insert_reading
@@ -17,6 +18,12 @@ class PollerManager:
         self.monitor_task: Optional[asyncio.Task] = None
         self.modbus_client: Optional[SigenModbusClient] = None
         self.latest_reading: Optional[Reading] = None
+        self.ess_limits: Dict[str, Optional[float]] = {
+            "backup_soc": None,
+            "charge_cutoff_soc": None,
+            "discharge_cutoff_soc": None,
+        }
+        self._last_limits_poll: float = 0.0
 
     async def _cancel_task(self, task: Optional[asyncio.Task]) -> None:
         if task and not task.done():
@@ -73,6 +80,16 @@ class PollerManager:
                         logger.info(f"Modbus connection recovered after {consecutive_failures} failed poll(s)")
                     consecutive_failures = 0
                     self.latest_reading = reading
+                    now_mono = time.monotonic()
+                    if (now_mono - self._last_limits_poll) >= 60.0 or self.ess_limits.get("backup_soc") is None:
+                        try:
+                            lims = await self.modbus_client.read_ess_limits()
+                            if lims:
+                                self.ess_limits = lims
+                                self._last_limits_poll = now_mono
+                                logger.debug(f"SigenStor ESS limits: {lims}")
+                        except Exception:
+                            pass
                     try:
                         await insert_reading(reading)
                     except Exception as db_err:
