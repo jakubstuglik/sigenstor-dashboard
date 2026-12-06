@@ -9,7 +9,7 @@ A modern, read-only web dashboard for monitoring **Sigenergy SigenStor** solar &
 - **Auto SigenStor Battery Limits & Clickable ETA Reserve**: automatically reads live SigenStor **Backup SOC (`40046`)**, **Charge Cut-Off SOC (`40047`)**, and **Discharge Cut-Off SOC (`40048`)** via read-only Modbus holding registers to compute accurate time-to-reserve / time-to-full ETAs — plus a clickable horizontal reserve menu (`Auto`, `5%`–`50%`) right below the battery node.
 - **Today at a Glance**: live daily self-sufficiency progress bar, PV yield, house load, peak powers, CO₂ avoided, estimated bill/savings, and active tariff zone countdown.
 - **Hardware Diagnostics & 3-Phase Grid Quality**: live read-only telemetry from both Plant (`slave 247`) and Inverter (`slave 1`) registers:
-  - Battery **SOH (%)**, average/min/max **cell temperatures** with thermal range bar, **average cell voltage (V)**, **PCS inverter temperature (°C)**, **EMS work mode**, **equivalent full cycles**, and **DC round-trip efficiency (%)**.
+  - Battery **SOH (%)**, average/min/max **cell temperatures** with thermal range bar, **average cell voltage (V)**, **PCS inverter temperature (°C)**, **inverter uptime**, **EMS work mode**, **equivalent full cycles**, and **DC round-trip efficiency (%)**.
   - **3-Phase Grid Quality (`L1 / L2 / L3`)**: live phase voltages plotted against EN 50160 limits (`207–253 V`), phase currents, kVA, grid frequency (`Hz`), and power factor.
   - **Per-String PV MPPT (`PV1–PV4`)**: live voltage, current, and power bars per string.
   - **Lifetime Hardware Energy Meters**: 64-bit cumulative PV, load, grid import/export, and battery charge/discharge counters straight from inverter flash memory.
@@ -120,6 +120,7 @@ Compatible with Sigenergy Modbus Protocol V1.7 / V2.x:
 | Inverter (`1`) | Battery SOH / Cell Temp / Cell Voltage | `30602`–`30604`, `30620`–`30621` | u16 / s16 | `0.1` / `0.001` | `%` / `°C` / `V` |
 | Inverter (`1`) | Grid Freq / PCS Temp / L1–L3 V & A / PF | `31002`–`31023` | u16 / s16 / u32 / s32 | `0.01` / `0.1` / `0.001` | Hz / °C / V / A |
 | Inverter (`1`) | PV1–PV4 MPPT Voltage & Current | `31025`, `31027`–`31034` | uint16 / int16 | `0.1` / `0.01` | V / A |
+| Inverter (`1`) | Startup Epoch (Inverter Uptime) | `31038`–`31039` | uint32 | `1` | s (diff vs `30000`) |
 
 Derived house load: `Load = PV + Grid − Battery`.
 

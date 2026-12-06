@@ -255,13 +255,22 @@ class SigenModbusClient:
         if lims:
             out.update(lims)
 
-        # 2) Plant EMS work mode (30003), state (30051), plant SOH (30087)
+        # 2) Plant system time (30000-30001), TZ offset (30002), EMS work mode (30003), state (30051), plant SOH (30087)
+        plant_time_ep: Optional[int] = None
         try:
-            rr = await self.client.read_input_registers(address=30003, count=1, device_id=self.slave_id)
-            if not rr.isError() and rr.registers:
-                out["ems_work_mode"] = int(rr.registers[0])
+            rr = await self.client.read_input_registers(address=30000, count=4, device_id=self.slave_id)
+            if not rr.isError() and len(rr.registers) >= 4:
+                pt = self._decode(rr.registers[0:2], "uint32")
+                if pt and pt > 1_500_000_000:
+                    plant_time_ep = pt
+                out["ems_work_mode"] = int(rr.registers[3])
         except Exception:
-            pass
+            try:
+                rr = await self.client.read_input_registers(address=30003, count=1, device_id=self.slave_id)
+                if not rr.isError() and rr.registers:
+                    out["ems_work_mode"] = int(rr.registers[0])
+            except Exception:
+                pass
         try:
             rr = await self.client.read_input_registers(address=30051, count=1, device_id=self.slave_id)
             if not rr.isError() and rr.registers:
@@ -353,9 +362,11 @@ class SigenModbusClient:
             except Exception:
                 pass
 
-            # 6) Inverter 3-phase grid telemetry, PCS temp, PF & PV1..PV4 MPPT strings (31002..31034)
+            # 6) Inverter 3-phase grid telemetry, PCS temp, PF, PV1..PV4 MPPT & startup uptime (31002..31039)
             try:
-                rr = await self.client.read_input_registers(address=31002, count=33, device_id=inverter_slave_id)
+                rr = await self.client.read_input_registers(address=31002, count=38, device_id=inverter_slave_id)
+                if rr.isError() or len(rr.registers) < 25:
+                    rr = await self.client.read_input_registers(address=31002, count=33, device_id=inverter_slave_id)
                 if not rr.isError() and len(rr.registers) >= 25:
                     regs = rr.registers
                     # offset 0 = 31002
@@ -404,6 +415,14 @@ class SigenModbusClient:
                                 "power_kw": p_kw,
                             })
                         out["pv_strings"] = pv_strings
+
+                    # Inverter startup epoch at 31038..31039 (offsets 36..37)
+                    if len(regs) >= 38:
+                        st_ep = self._decode(regs[36:38], "uint32")
+                        if st_ep and st_ep > 1_500_000_000:
+                            ref_ep = plant_time_ep if plant_time_ep else int(datetime.now(timezone.utc).timestamp())
+                            if ref_ep >= st_ep:
+                                out["inverter_uptime_sec"] = int(ref_ep - st_ep)
             except Exception:
                 pass
 

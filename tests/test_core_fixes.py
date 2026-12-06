@@ -417,6 +417,7 @@ def test_hardware_diagnostics_decoder_and_renderer() -> None:
             "cell_temp_max_c": 32.6,
             "cell_voltage_avg_v": 3.279,
             "pcs_temp_c": 49.4,
+            "inverter_uptime_sec": 33 * 86400 + 16 * 3600 + 30 * 60,
             "ems_work_mode": 0,
             "plant_state": 1,
             "grid_freq_hz": 50.02,
@@ -442,6 +443,7 @@ def test_hardware_diagnostics_decoder_and_renderer() -> None:
     assert "232.4 V" in html_out and "50.02 Hz" in html_out
     assert "PV1" in html_out and "2.61 kW" in html_out
     assert "2,504 kWh" in html_out and "97.3%" in html_out
+    assert "33d 16h" in html_out
 
 
 if __name__ == "__main__":

@@ -1134,6 +1134,19 @@ def render_hardware_diagnostics_html(diag: Optional[Dict[str, Any]], capacity_kw
     cycles_str = f"{(lt_chg / cap):.1f}" if (lt_chg is not None and cap > 0.1) else "—"
     rte_str = f"{(lt_dis / lt_chg * 100.0):.1f}%" if (lt_chg and lt_dis and lt_chg > 1.0) else "—"
 
+    up_sec = d.get("inverter_uptime_sec")
+    uptime_str = ""
+    if up_sec is not None and up_sec >= 0:
+        up_days, up_rem = divmod(int(up_sec), 86400)
+        up_hrs, up_rem2 = divmod(up_rem, 3600)
+        up_mins = up_rem2 // 60
+        if up_days > 0:
+            uptime_str = f"{up_days}d {up_hrs}h"
+        elif up_hrs > 0:
+            uptime_str = f"{up_hrs}h {up_mins}m"
+        else:
+            uptime_str = f"{up_mins}m"
+
     # Thermal range bar (0..55 C scale)
     temp_bar_html = ""
     if t_avg is not None:
@@ -1180,8 +1193,8 @@ def render_hardware_diagnostics_html(diag: Optional[Dict[str, Any]], capacity_kw
         </div>
       </div>
       {temp_bar_html}
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:4px; padding-top:6px; border-top:1px solid rgba(30,41,59,0.85); font-size:10.5px; color:#94a3b8;">
-        <span>EMS: <strong style="color:#cbd5e1;">{ems_str}</strong> · {state_str}</span>
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:4px; padding-top:6px; border-top:1px solid rgba(30,41,59,0.85); font-size:10.5px; color:#94a3b8; font-variant-numeric:tabular-nums;">
+        <span>EMS: <strong style="color:#cbd5e1;">{ems_str}</strong> · {state_str}{f' · Uptime <strong style="color:#34d399;">{uptime_str}</strong>' if uptime_str else ''}</span>
         <span>{model_str}{f' ({rated_kw:.0f} kW)' if rated_kw else ''}{f' · {fw_str}' if fw_str else ''}</span>
       </div>
     </div>
