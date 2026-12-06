@@ -1023,39 +1023,58 @@ def render_energy_flow_svg(
     )
     grid_pill_text_color = "#60a5fa" if grid_importing else ("#c4b5fd" if grid_exporting else "#64748b")
 
-    # Live Load Supply Mix segmented ring around HOME LOAD (r=42)
+    # Live Load Supply Mix outer feathered halo + slim ring around HOME LOAD (outside r=44 bubble!)
     flows = compute_power_flows(pv_v, bat_v, grid_v, load_v)
     pv_to_h = flows["pv_to_home"]
     bat_to_h = flows["bat_to_home"]
     grid_to_h = flows["grid_to_home"]
     mix_tot = pv_to_h + bat_to_h + grid_to_h
-    load_ring_r = 42.0
+    load_ring_r = 46.5
+    load_halo_r = 48.0
     load_ring_circ = 2.0 * math.pi * load_ring_r
+    load_halo_circ = 2.0 * math.pi * load_halo_r
+    load_halo_arcs = ""
     load_ring_arcs = ""
     load_sub_txt = "Standby"
+    load_sub_col = "#94a3b8"
+    load_line_color = load_color
     if mix_tot > 0.01:
         pv_frac = pv_to_h / mix_tot
         bat_frac = bat_to_h / mix_tot
         grid_frac = grid_to_h / mix_tot
         segs = [
-            (pv_frac, "#f59e0b", "Solar"),
-            (bat_frac, "#10b981", "Battery"),
-            (grid_frac, "#3b82f6", "Grid"),
+            (pv_frac, "#fbbf24", "Solar"),
+            (bat_frac, "#34d399", "Battery"),
+            (grid_frac, "#60a5fa", "Grid"),
         ]
-        dom_frac, _, dom_name = max(segs, key=lambda x: x[0])
+        dom_frac, dom_col, dom_name = max(segs, key=lambda x: x[0])
         load_sub_txt = f"{dom_frac * 100.0:.0f}% {dom_name}"
-        offset_len = 0.0
+        load_sub_col = dom_col
+        load_line_color = dom_col
+        offset_ring = 0.0
+        offset_halo = 0.0
         for frac, seg_col, _ in segs:
-            seg_len = frac * load_ring_circ
-            if seg_len > 0.8:
-                load_ring_arcs += (
-                    f'<circle r="{load_ring_r:.1f}" fill="none" stroke="{seg_col}" stroke-width="4" '
-                    f'stroke-dasharray="{seg_len:.2f} {load_ring_circ:.2f}" '
-                    f'stroke-dashoffset="{-offset_len:.2f}" transform="rotate(-90)"/>'
+            r_len = frac * load_ring_circ
+            h_len = frac * load_halo_circ
+            if r_len > 1.0:
+                load_halo_arcs += (
+                    f'<circle r="{load_halo_r:.1f}" fill="none" stroke="{seg_col}" stroke-width="8.5" '
+                    f'stroke-opacity="0.34" stroke-dasharray="{h_len:.2f} {load_halo_circ:.2f}" '
+                    f'stroke-dashoffset="{-offset_halo:.2f}" transform="rotate(-90)"/>'
                 )
-            offset_len += seg_len
+                load_ring_arcs += (
+                    f'<circle r="{load_ring_r:.1f}" fill="none" stroke="{seg_col}" stroke-width="2.2" '
+                    f'stroke-opacity="0.78" stroke-linecap="round" '
+                    f'stroke-dasharray="{max(0.5, r_len - 1.5):.2f} {load_ring_circ:.2f}" '
+                    f'stroke-dashoffset="{-offset_ring:.2f}" transform="rotate(-90)"/>'
+                )
+            offset_ring += r_len
+            offset_halo += h_len
     else:
-        load_ring_arcs = f'<circle r="{load_ring_r:.1f}" fill="none" stroke="{load_color}" stroke-width="2" stroke-opacity="0.7"/>'
+        load_ring_arcs = f'<circle r="{load_ring_r:.1f}" fill="none" stroke="#334155" stroke-width="1.8" stroke-opacity="0.6"/>'
+
+    # Re-render Hub -> Home animated line using harmonious dominant supply color
+    p_load = _animated_line("M 280 198 L 280 238", load_active, load_line_color, load_dur, "sigen-flow-fwd")
 
     eta_svg_markup = (
         f"""
@@ -1069,12 +1088,15 @@ def render_energy_flow_svg(
 
     return f"""
     <div style="width:100%; display:flex; justify-content:center; align-items:center;">
-      <svg viewBox="0 0 560 338" style="width:100%; max-width:640px; height:auto; display:block;" xmlns="http://www.w3.org/2000/svg">
+      <svg viewBox="0 0 560 350" style="width:100%; max-width:640px; height:auto; display:block;" xmlns="http://www.w3.org/2000/svg">
         <defs>
           <radialGradient id="sigenHubGrad" cx="50%" cy="50%" r="50%">
             <stop offset="0%" stop-color="{hub_glow}" stop-opacity="0.22"/>
             <stop offset="100%" stop-color="#0f172a" stop-opacity="0"/>
           </radialGradient>
+          <filter id="loadMixHalo" x="-45%" y="-45%" width="190%" height="190%">
+            <feGaussianBlur stdDeviation="5.5"/>
+          </filter>
         </defs>
 
         <!-- Ambient center glow -->
@@ -1135,14 +1157,16 @@ def render_energy_flow_svg(
           <text y="23" text-anchor="middle" fill="#94a3b8" font-size="9.5">{bat_sub}</text>{eta_svg_markup}
         </g>
 
-        <!-- BOTTOM NODE: HOME LOAD (with live 3-color Supply Mix ring!) -->
+        <!-- BOTTOM NODE: HOME LOAD (soft feathered outer Supply Mix aura fading into background) -->
         <g transform="translate(280, 286)">
-          <circle r="44" fill="#111a2e" stroke="rgba(148,163,184,0.16)" stroke-width="2"/>
-          <circle r="{load_ring_r:.1f}" fill="none" stroke="rgba(148,163,184,0.12)" stroke-width="4"/>
+          <g filter="url(#loadMixHalo)">
+            {load_halo_arcs}
+          </g>
           {load_ring_arcs}
-          <text y="-15" text-anchor="middle" fill="#fb923c" font-size="10" font-weight="700" letter-spacing="0.06em">HOME LOAD</text>
-          <text y="7" text-anchor="middle" fill="#f8fafc" font-size="15.5" font-weight="700">{load_kw_str}</text>
-          <text y="23" text-anchor="middle" fill="#94a3b8" font-size="9.5">{load_sub_txt}</text>
+          <circle r="43.5" fill="#111a2e" stroke="rgba(148,163,184,0.22)" stroke-width="1.2"/>
+          <text y="-14" text-anchor="middle" fill="#cbd5e1" font-size="9.8" font-weight="700" letter-spacing="0.07em">HOME LOAD</text>
+          <text y="6" text-anchor="middle" fill="#f8fafc" font-size="15.5" font-weight="700">{load_kw_str}</text>
+          <text y="22" text-anchor="middle" fill="{load_sub_col}" font-size="9.5" font-weight="600" fill-opacity="0.9">{load_sub_txt}</text>
         </g>
       </svg>
     </div>

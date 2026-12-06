@@ -906,7 +906,7 @@ class DashboardSession:
 
                             # Interactive ETA caption positioned directly below the Battery circle
                             with ui.column().classes("items-center gap-0").style(
-                                "position:absolute; left:82.85%; top:68.5%; transform:translateX(-50%); max-width:44%; z-index:5;"
+                                "position:absolute; left:82.85%; top:66.3%; transform:translateX(-50%); max-width:44%; z-index:5;"
                             ):
                                 with ui.row().classes("items-center justify-center gap-1 flex-nowrap"):
                                     self.live_eta_prefix = ui.label("Floor").classes(
