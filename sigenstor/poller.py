@@ -73,7 +73,10 @@ class PollerManager:
                         logger.info(f"Modbus connection recovered after {consecutive_failures} failed poll(s)")
                     consecutive_failures = 0
                     self.latest_reading = reading
-                    await insert_reading(reading)
+                    try:
+                        await insert_reading(reading)
+                    except Exception as db_err:
+                        logger.warning(f"Failed to persist reading (DB busy?): {db_err}")
                     logger.debug(
                         f"Polled: SOC={reading.soc} PV={reading.pv_power} "
                         f"Bat={reading.battery_power} Grid={reading.grid_power}"

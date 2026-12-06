@@ -418,6 +418,9 @@ async def _update_daily_aggregates(db: aiosqlite.Connection, now: datetime) -> i
                  load_energy_kwh=excluded.load_energy_kwh""",
             (ds, pv, bat_d, bat_c, g_i, g_e, load),
         )
+        # Commit per day so long backfills never hold SQLite's write lock across the poller's 2s inserts
+        await db.commit()
+        await asyncio.sleep(0)
     return rows_read
 
 
@@ -468,6 +471,7 @@ async def _update_power_aggregates(db: aiosqlite.Connection, start_ts: datetime)
                      grid_status=excluded.grid_status""",
                 inserts,
             )
+            await db.commit()
         return len(chunk), len(inserts)
 
     r1, t1 = await _fill(600, "0000", cutoff_14)
