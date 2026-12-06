@@ -20,9 +20,10 @@ DB_FILE = Path(os.environ.get("SIGENSTOR_DB", str(PROD_DB_FILE)))
 PORT = int(os.environ.get("PORT", "8080"))
 
 DEFAULT_CONFIG: Dict[str, Any] = {
-    "ip": "192.168.33.13",
+    "ip": "192.168.1.100",
     "port": 502,
     "slave_id": 247,
+    "inverter_slave_id": 1,
     "poll_interval": 2,
     "enabled": True,
     "buy_price_grosze": 100,
@@ -120,6 +121,23 @@ GRID_STATUS_MAP = {
     0: "On Grid",
     1: "Off Grid (auto)",
     2: "Off Grid (manual)",
+}
+
+EMS_WORK_MODE_MAP = {
+    0: "Max Self-Consumption",
+    1: "AI Mode",
+    2: "TOU (Time of Use)",
+    5: "Full Feed-in",
+    7: "Remote EMS",
+    9: "Custom",
+}
+
+PLANT_STATE_MAP = {
+    0: "Standby",
+    1: "Running",
+    2: "Fault",
+    3: "Shutdown",
+    7: "Env. Abnormality",
 }
 
 RUNNING_STATE_MAP = {

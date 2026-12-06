@@ -40,6 +40,7 @@ from .charts import (
     make_mix_donut,
     make_soc_gauge,
     render_energy_flow_svg,
+    render_hardware_diagnostics_html,
     status_badge,
 )
 from .config import (
@@ -318,6 +319,8 @@ class DashboardSession:
         self.live_eta_auto_item: Any = None
         self.live_eta_menu: Any = None
         self._last_eta_sig: Optional[Tuple[Any, ...]] = None
+        self.live_hw_diag: Any = None
+        self._last_diag_mono: float = 0.0
         self.today_insights: Dict[str, Any] = {}
         self.today_self_bar: Any = None
         self.period_charts: Tuple[Any, Any, Any] = (None, None, None)
@@ -385,6 +388,8 @@ class DashboardSession:
             self.live_eta_auto_item = None
             self.live_eta_menu = None
             self._last_eta_sig = None
+            self.live_hw_diag = None
+            self._last_diag_mono = 0.0
             self.today_insights.clear()
             self.today_self_bar = None
         if not is_charts:
@@ -639,11 +644,13 @@ class DashboardSession:
                 pass
 
             eta_setting = get_eta_reserve_setting()
+            diag_mono = float(poller.diagnostics.get("updated_mono", 0.0)) if poller.diagnostics else 0.0
             eta_sig = (
                 eta_setting,
                 poller.ess_limits.get("backup_soc"),
                 poller.ess_limits.get("discharge_cutoff_soc"),
                 poller.ess_limits.get("charge_cutoff_soc"),
+                diag_mono,
             )
             if self.last_rendered_ts == r.timestamp and self._last_eta_sig == eta_sig:
                 now = time.monotonic()
@@ -723,24 +730,38 @@ class DashboardSession:
 
             if self.live_inverter_meta is not None:
                 parts = []
-                if r.battery_voltage is not None and 150.0 <= r.battery_voltage <= 1000.0:
-                    parts.append(f"Bat {r.battery_voltage:.1f} V")
-                if r.inverter_temp is not None and -15.0 <= r.inverter_temp <= 110.0:
+                diag_now = poller.diagnostics or {}
+                pcs_t = diag_now.get("pcs_temp_c")
+                if pcs_t is not None and -15.0 <= pcs_t <= 110.0:
+                    parts.append(f"Inv {pcs_t:.1f} °C")
+                elif r.inverter_temp is not None and -15.0 <= r.inverter_temp <= 110.0:
                     parts.append(f"Inv {r.inverter_temp:.1f} °C")
+                if diag_now.get("battery_soh") is not None:
+                    parts.append(f"SOH {diag_now['battery_soh']:.0f}%")
                 parts.append(f"ETA: {eta['label']} ({eta['clock']})")
                 if eta_cfg.get("backup_soc") is not None:
                     parts.append(f"Backup {eta_cfg['backup_soc']:.0f}%")
                 self.live_inverter_meta.set_text(" · ".join(parts))
 
+            if self.live_hw_diag is not None:
+                diag_now = poller.diagnostics or {}
+                dm = float(diag_now.get("updated_mono", 0.0)) if diag_now else 0.0
+                if dm != self._last_diag_mono or (not diag_now and self._last_diag_mono == 0.0):
+                    self._last_diag_mono = dm
+                    self.live_hw_diag.set_content(render_hardware_diagnostics_html(diag_now, cap))
+
             if self.live_eta_prefix is not None:
                 if eta["mode"] == "charging":
-                    self.live_eta_prefix.set_text(f"{eta['label']} · floor")
+                    self.live_eta_prefix.set_text("Floor")
                 else:
                     self.live_eta_prefix.set_text(eta["prefix"])
             if self.live_eta_target_btn is not None:
                 self.live_eta_target_btn.set_text(f"{eta_cfg['reserve_soc']:.0f}% ▾")
             if self.live_eta_clock is not None:
-                self.live_eta_clock.set_text(eta["clock"])
+                if eta["mode"] == "charging":
+                    self.live_eta_clock.set_text(f"{eta['label']} ({eta['clock']})")
+                else:
+                    self.live_eta_clock.set_text(eta["clock"])
             if self.live_eta_auto_item is not None:
                 auto_s = eta_cfg.get("auto_soc")
                 self.live_eta_auto_item.set_text(f"Auto ({auto_s:.0f}%)" if auto_s is not None else "Auto")
@@ -804,7 +825,7 @@ class DashboardSession:
 
         with self.main_content:
             with ui.column().classes("w-full max-w-[1600px] mx-auto px-4 sm:px-6 py-5 gap-5"):
-                with ui.row().classes("w-full items-center justify-between flex-wrap gap-3"):
+                with ui.row().classes("w-full items-center justify-between flex-wrap gap-3 order-1"):
                     _page_header("Real-time Dashboard", "Live inverter telemetry, power flow & daily insights")
                     with ui.row().classes(
                         "items-center gap-2.5 px-3 py-1.5 rounded-full "
@@ -815,7 +836,8 @@ class DashboardSession:
                         ui.element("span").classes("w-px h-3.5 bg-slate-700")
                         self.live_last_update = ui.label("Last update: —").classes("text-xs text-slate-300 value-num")
 
-                with ui.element("div").classes("grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3 w-full"):
+                # Mobile-first ordering: Live Power Flow SVG appears before KPI cards on mobile (<1024px)
+                with ui.element("div").classes("grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3 w-full order-3 lg:order-2"):
                     def make_card(title: str, icon: str, key: str, accent_hex: str, icon_bg: str, icon_text: str, sub_default: str) -> None:
                         with ui.element("div").classes(
                             "sigen-card sigen-kpi-card p-3.5 flex flex-col justify-between gap-3 relative overflow-hidden"
@@ -841,8 +863,8 @@ class DashboardSession:
                     make_card("House Load", "home", "load", "#f97316", "bg-orange-500/15", "text-orange-400", "Current demand")
                     make_card("System Status", "power", "status", "#94a3b8", "bg-slate-500/15", "text-slate-300", "Grid tie")
 
-                # HERO ROW: Animated Live Power Flow Diagram + Today at a Glance
-                with ui.element("div").classes("grid grid-cols-1 lg:grid-cols-12 gap-4 w-full"):
+                # HERO ROW: Animated Live Power Flow Diagram + Today at a Glance (first on mobile!)
+                with ui.element("div").classes("grid grid-cols-1 lg:grid-cols-12 gap-4 w-full order-2 lg:order-3"):
                     with ui.element("div").classes("sigen-card p-4 lg:col-span-7 flex flex-col justify-between gap-2"):
                         with ui.row().classes("w-full items-center justify-between flex-wrap gap-2"):
                             with ui.row().classes("items-center gap-2"):
@@ -862,7 +884,7 @@ class DashboardSession:
 
                             # Interactive ETA caption positioned directly below the Battery circle
                             with ui.column().classes("items-center gap-0").style(
-                                "position:absolute; left:82.85%; top:68.5%; transform:translateX(-50%); width:196px; z-index:5;"
+                                "position:absolute; left:82.85%; top:68.5%; transform:translateX(-50%); max-width:44%; z-index:5;"
                             ):
                                 with ui.row().classes("items-center justify-center gap-1 flex-nowrap"):
                                     self.live_eta_prefix = ui.label("Floor").classes(
@@ -957,23 +979,23 @@ class DashboardSession:
 
                         t_now = get_current_tariff_status()
                         with ui.element("div").classes(
-                            "w-full px-3 py-2 rounded-xl bg-slate-900/80 border border-slate-800/90 flex flex-col gap-0.5"
+                            "w-full min-w-0 overflow-hidden px-3 py-2 rounded-xl bg-slate-900/80 border border-slate-800/90 flex flex-col gap-0.5"
                         ):
-                            with ui.row().classes("w-full items-center justify-between gap-2 flex-nowrap"):
-                                with ui.row().classes("items-center gap-1.5 min-w-0"):
+                            with ui.row().classes("w-full items-center justify-between gap-2 flex-nowrap min-w-0"):
+                                with ui.row().classes("items-center gap-1.5 min-w-0 flex-1 overflow-hidden"):
                                     ui.element("span").style(
                                         f"width:8px;height:8px;border-radius:9999px;background:{t_now['color']};flex:none;"
                                     )
                                     self.today_insights["tariff_zone"] = ui.label(
                                         f"{t_now['tariff_short']} · {t_now['zone_label']} ({t_now['buy_pln']:.2f} PLN/kWh)"
-                                    ).classes("text-xs font-semibold text-slate-100 truncate value-num")
-                                ui.button("Tariff", on_click=self.show_settings).props("flat dense no-caps size=xs color=primary")
+                                    ).classes("text-xs font-semibold text-slate-100 truncate value-num min-w-0")
+                                ui.button("Tariff", on_click=self.show_settings).props("flat dense no-caps size=xs color=primary").classes("flex-none")
                             self.today_insights["tariff_next"] = ui.label(
                                 f"{t_now['next_change']} · {t_now['export_caption']}"
-                            ).classes("text-[10px] text-slate-400 truncate value-num")
+                            ).classes("text-[10px] text-slate-400 leading-snug whitespace-normal break-words value-num")
 
                 # Smoothed Energy Flow bars
-                with ui.element("div").classes("sigen-card p-4 w-full"):
+                with ui.element("div").classes("sigen-card p-4 w-full order-4"):
                     with ui.row().classes("w-full items-center justify-between flex-wrap gap-2 mb-1"):
                         with ui.row().classes("items-center gap-2"):
                             ui.icon("swap_horiz").classes("text-lg text-sky-400")
@@ -985,7 +1007,7 @@ class DashboardSession:
                     self.live_sankey = _plotly(create_sankey_figure(0, 0, 0, 0))
 
                 # Battery Gauge + Load Supply Mix
-                with ui.element("div").classes("grid grid-cols-1 lg:grid-cols-2 gap-4 w-full"):
+                with ui.element("div").classes("grid grid-cols-1 lg:grid-cols-2 gap-4 w-full order-5"):
                     with ui.element("div").classes("sigen-card p-4 flex flex-col justify-between"):
                         with ui.row().classes("w-full items-center justify-between mb-1"):
                             with ui.row().classes("items-center gap-2"):
@@ -1015,8 +1037,21 @@ class DashboardSession:
                             )
                         self.live_mix = _plotly(make_mix_donut(0, 0, 0, 0))
 
+                # Hardware Health, 3-Phase Grid Quality, PV MPPT Strings & Lifetime Inverter Meters
+                with ui.element("div").classes("sigen-card p-4 w-full flex flex-col gap-3 order-6"):
+                    with ui.row().classes("w-full items-center justify-between flex-wrap gap-2"):
+                        with ui.row().classes("items-center gap-2"):
+                            ui.icon("memory").classes("text-lg text-cyan-400")
+                            ui.label("Hardware Diagnostics & 3-Phase Grid").classes("text-base sm:text-lg font-semibold text-slate-100 section-title")
+                        ui.label("Live Modbus registers · Slave 247 + Inverter").classes(
+                            "text-[11px] px-2 py-0.5 rounded-full bg-slate-800/90 text-slate-400 border border-slate-700/60"
+                        )
+                    self.live_hw_diag = ui.html(
+                        render_hardware_diagnostics_html(poller.diagnostics, cap_kwh)
+                    ).classes("w-full")
+
                 # Energy by Period (3 independent-scale cards)
-                with ui.column().classes("w-full gap-2.5"):
+                with ui.column().classes("w-full gap-2.5 order-7"):
                     with ui.row().classes("w-full items-center justify-between"):
                         with ui.row().classes("items-center gap-2"):
                             ui.icon("bar_chart").classes("text-lg text-sky-400")
@@ -1039,7 +1074,7 @@ class DashboardSession:
                     except Exception:
                         pass
 
-                ui.label("Data is polled in background and saved to SQLite. Charts update automatically.").classes("text-xs text-slate-500")
+                ui.label("Data is polled in background and saved to SQLite. Charts update automatically.").classes("text-xs text-slate-500 order-8")
 
     async def open_charts_range(self, start_date_iso: str, end_date_iso: str, label: str) -> None:
         """Jump straight from Summary (or elsewhere) to Historical Charts loaded for a specific date range."""
@@ -1107,7 +1142,7 @@ class DashboardSession:
 
         with self.main_content:
             with ui.column().classes("w-full max-w-[1600px] mx-auto px-4 sm:px-6 py-5 gap-4"):
-                with ui.row().classes("w-full items-center justify-between flex-wrap gap-3"):
+                with ui.row().classes("w-full items-center justify-between flex-wrap gap-3 order-1"):
                     _page_header(
                         "Historical Charts",
                         f"Power flows, battery SOC & ToU bill · {t_status['tariff_short']} · {t_status['billing_short']}",
@@ -1489,7 +1524,7 @@ class DashboardSession:
 
         with self.main_content:
             with ui.column().classes("w-full max-w-[1600px] mx-auto px-4 sm:px-6 py-5 gap-5"):
-                with ui.row().classes("w-full items-center justify-between flex-wrap gap-3"):
+                with ui.row().classes("w-full items-center justify-between flex-wrap gap-3 order-1"):
                     _page_header(
                         "Energy Summaries",
                         "Exact Time-of-Use Tauron calculations, Net-Metering/Net-Billing savings & past-period explorer",
@@ -1720,7 +1755,7 @@ class DashboardSession:
                         with summary_container:
                             # Deep-Dive Banner with "Open in Charts" bridge
                             with ui.element("div").classes("sigen-card p-5 w-full flex flex-col gap-3.5 border-sky-500/35"):
-                                with ui.row().classes("w-full items-center justify-between flex-wrap gap-3"):
+                                with ui.row().classes("w-full items-center justify-between flex-wrap gap-3 order-1"):
                                     with ui.column().classes("gap-0.5"):
                                         with ui.row().classes("items-center gap-2.5 flex-wrap"):
                                             ui.icon("calendar_month").classes("text-xl text-sky-400")
@@ -2174,7 +2209,7 @@ class DashboardSession:
 
         with self.main_content:
             with ui.column().classes("w-full max-w-[1600px] mx-auto px-4 sm:px-6 py-5 gap-4"):
-                with ui.row().classes("w-full items-center justify-between flex-wrap gap-3"):
+                with ui.row().classes("w-full items-center justify-between flex-wrap gap-3 order-1"):
                     _page_header("Raw Measurements", "Latest 300 telemetry samples stored in SQLite")
                     actions_row = ui.row().classes("gap-2")
 
@@ -2267,7 +2302,7 @@ class DashboardSession:
 
         with self.main_content:
             with ui.column().classes("w-full max-w-[1600px] mx-auto px-4 sm:px-6 py-5 gap-5"):
-                with ui.row().classes("w-full items-center justify-between flex-wrap gap-3"):
+                with ui.row().classes("w-full items-center justify-between flex-wrap gap-3 order-1"):
                     _page_header("Maintenance & Aggregation History", "Incremental daily energy & coarse power downsampling status")
                     buttons_container = ui.row().classes("gap-2")
 
@@ -2399,10 +2434,11 @@ class DashboardSession:
                         ui.icon("lan").classes("text-lg text-sky-400")
                         ui.label("Modbus TCP Connection").classes("text-base font-semibold text-slate-100")
 
-                    with ui.element("div").classes("grid grid-cols-1 sm:grid-cols-3 gap-3 w-full"):
+                    with ui.element("div").classes("grid grid-cols-1 sm:grid-cols-4 gap-3 w-full"):
                         ip = ui.input("SigenStor IP", value=cfg["ip"]).props("outlined dense dark")
                         port = ui.number("Port", value=cfg["port"], min=1, max=65535).props("outlined dense dark")
-                        slave = ui.number("Slave ID", value=cfg["slave_id"], min=1, max=247).props("outlined dense dark")
+                        slave = ui.number("Plant Slave ID", value=cfg["slave_id"], min=1, max=247).props("outlined dense dark")
+                        inv_slave = ui.number("Inverter Slave ID", value=cfg.get("inverter_slave_id", 1), min=0, max=246).props("outlined dense dark")
 
                     with ui.element("div").classes("grid grid-cols-1 sm:grid-cols-2 gap-3 w-full"):
                         interval = ui.number("Poll interval (s)", value=cfg["poll_interval"], min=2, max=300).props("outlined dense dark")
@@ -2509,6 +2545,7 @@ class DashboardSession:
                     try:
                         port_val = int(port.value)
                         slave_val = int(slave.value)
+                        inv_slave_val = int(inv_slave.value if inv_slave.value is not None else cfg.get("inverter_slave_id", 1))
                         interval_val = int(interval.value)
                         buy_val = int(buy_price.value if buy_price.value is not None else cfg.get("buy_price_grosze", 100))
                         sell_val = int(sell_price.value if sell_price.value is not None else cfg.get("sell_price_grosze", 54))
@@ -2523,6 +2560,9 @@ class DashboardSession:
                     if not (1 <= slave_val <= 247):
                         ui.notify("Slave ID must be between 1 and 247", type="negative")
                         return None
+                    if not (0 <= inv_slave_val <= 246):
+                        ui.notify("Inverter Slave ID must be between 0 and 246 (0 disables inverter diagnostics)", type="negative")
+                        return None
                     if not (2 <= interval_val <= 300):
                         ui.notify("Poll interval must be between 2 and 300 seconds", type="negative")
                         return None
@@ -2536,6 +2576,7 @@ class DashboardSession:
                         "ip": ip_val,
                         "port": port_val,
                         "slave_id": slave_val,
+                        "inverter_slave_id": inv_slave_val,
                         "poll_interval": interval_val,
                         "buy_price_grosze": buy_val,
                         "sell_price_grosze": sell_val,

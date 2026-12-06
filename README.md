@@ -1,122 +1,134 @@
 # SigenStor Dashboard
 
-A modern web application for monitoring the **Sigenergy SigenStor** energy storage system via Modbus TCP (read-only).
+A modern, read-only web dashboard for monitoring **Sigenergy SigenStor** solar & battery energy storage systems over **Modbus TCP**, built with NiceGUI, Plotly, pymodbus, and SQLite.
 
-## Features
+## Key Features
 
-- **Live Dashboard**: cards with current values (SOC, PV, Battery, Grid, Load), Sankey energy flow diagram, system status.
-- **Historical Charts**: interactive Plotly charts (power, SOC, energy) with time range selection.
-- **Summaries**: today/yesterday/week/month – PV production, battery usage, grid import/export, self-consumption.
-- **Raw Data**: table of recent measurements + CSV export.
-- **Settings**: IP, port, slave ID, poll interval configuration + connection test.
-- **SQLite** for history storage.
-- Dark, professional energy/tech theme.
-- Full error handling, logging, retry.
+### Real-time Dashboard
+- **Animated Live Power Flow Diagram**: directional SVG energy flows between Solar PV, Grid, SigenStor hub, Home Load, and Battery (with circular SOC progress ring and power pill above the inverter–battery link). Appears first on mobile screens for instant at-a-glance status.
+- **Auto SigenStor Battery Limits & Clickable ETA Reserve**: automatically reads live SigenStor **Backup SOC (`40046`)**, **Charge Cut-Off SOC (`40047`)**, and **Discharge Cut-Off SOC (`40048`)** via read-only Modbus holding registers to compute accurate time-to-reserve / time-to-full ETAs — plus a clickable horizontal reserve menu (`Auto`, `5%`–`50%`) right below the battery node.
+- **Today at a Glance**: live daily self-sufficiency progress bar, PV yield, house load, peak powers, CO₂ avoided, estimated bill/savings, and active tariff zone countdown.
+- **Hardware Diagnostics & 3-Phase Grid Quality**: live read-only telemetry from both Plant (`slave 247`) and Inverter (`slave 1`) registers:
+  - Battery **SOH (%)**, average/min/max **cell temperatures** with thermal range bar, **average cell voltage (V)**, **PCS inverter temperature (°C)**, **EMS work mode**, **equivalent full cycles**, and **DC round-trip efficiency (%)**.
+  - **3-Phase Grid Quality (`L1 / L2 / L3`)**: live phase voltages plotted against EN 50160 limits (`207–253 V`), phase currents, kVA, grid frequency (`Hz`), and power factor.
+  - **Per-String PV MPPT (`PV1–PV4`)**: live voltage, current, and power bars per string.
+  - **Lifetime Hardware Energy Meters**: 64-bit cumulative PV, load, grid import/export, and battery charge/discharge counters straight from inverter flash memory.
+- **Live Energy Flow, Battery SOC Gauge, Load Supply Mix & Period Bar Charts**: split independent-axis energy charts (`Today + Yesterday`, `Week + Month`, `Year`).
+- **Responsive Mobile Navigation**: drawer starts collapsed on mobile viewports, toggles via hamburger, and auto-closes after navigation.
+
+### Energy Summaries & Past-Period Explorer
+- **Polish Tauron Tariffs & Prosumer Billing**:
+  - Automatic 2026 URE gross zone rates for **Tauron G11**, **G12**, **G12w**, and **G13** (including summer/winter seasonal evening peaks and Polish statutory holidays via Computus + Wigilia in `Europe/Warsaw` timezone), plus **Custom flat rate**.
+  - Switchable **Net-Metering (Opusty 80% / 70%)** with per-zone balancing, **cross-month rolling Opusty credit bank carry-over**, and optional starting Tauron bank calibration (`kWh`), or **Net-Billing (PSE RCEm ×1.23 / custom fixed sell rate)**.
+- **Tauron Tariff Advisor**: compares G11, G12, G12w, and G13 side-by-side on your actual hourly import/export profile (both rolling 30-day and per selected past month).
+- **12-Month Overview & Running Opusty Credit Bank Chart**: grouped monthly PV / Grid In / Grid Out / Load with a running Net-Metering credit bank curve (or Self-Sufficiency % in Net-Billing) and one-click month jump pills.
+- **Past-Month & Custom Date Explorer**: browse any historical month (`◀ / ▶`, month dropdown, or custom `From` / `To` dates) with exact daily-aligned ToU financials, zone import split, daily breakdown chart, period Tariff Advisor, and **Open in Charts** jump button.
+
+### Historical Charts
+- **Interactive Plotly Power, Battery SOC & Cumulative Grid Bill Charts**: translucent series fills, Tauron ToU peak shading bands on `≤48h` windows, crosshair spikes, per-series visibility toggles, non-cascading moving-average smoothing (`No smoothing`, `3 last`, `5 last`), and **Export Window CSV**.
+- **Past Month & Custom Date Picker**: load any historical month or date range (auto-pauses live auto-refresh while inspecting history; resumes on live presets), with an optional **High-res 2s (`≤48h`)** toggle for full inverter resolution on past days and automatic SQL hourly downsampling on spans `>45` days.
+- **Smart Zero-Bill KPI**: displays **`Est. Savings (0 PLN bill)`** in emerald when solar/Opusty covers the window's grid bill completely.
+
+### Storage, Maintenance & Multi-Client Stability
+- **SQLite WAL Mode + Incremental Pre-Aggregation**: raw telemetry is preserved while background hourly maintenance incrementally updates `energy_daily`, `energy_hourly`, and multi-resolution `power_agg` (`120s` / `600s`) with per-day commits to prevent write-lock contention.
+- **Daily Rotating Gzip Logs**: automatic midnight rotation with `.gz` compression and 30-day retention.
+- **Per-Client `DashboardSession`**: isolates state per browser tab/reload so multi-tab usage and auto-refresh never break navigation.
+- **Raw Data & Maintenance Views**: inspect recent raw rows with CSV export, review maintenance run history/health, or trigger `Force Run Now`.
+
+## Architecture
+
+```text
+main.py                    # Thin entry point & compatibility exports
+sigenstor/
+  models.py                # Reading dataclass
+  config.py                # Config cache, Docker-safe atomic save, logging, register map
+  modbus_client.py         # Read-only batched Modbus TCP client (Plant 247 + Inverter 1)
+  poller.py                # Background poller, diagnostics refresh & hourly maintenance
+  db.py                    # Async SQLite (WAL), energy_daily, energy_hourly, power_agg
+  analytics.py             # Timezone helpers, gap-capped integration, ETA & window KPIs
+  tariffs.py               # Tauron G11/G12/G12w/G13, Polish holidays, Opusty & PSE RCEm
+  charts.py                # Plotly builders, animated SVG flow & hardware diagnostics HTML
+  ui_app.py                # Per-client NiceGUI DashboardSession & all views
+tests/
+  test_core_fixes.py       # Unit tests for math, tariffs, Opusty, DB, Modbus & renderers
+  test_maintenance_and_logs.py
+  test_step6_split_real.py
+  test_mobile_autoclose.py
+  playwright_maintenance_opt.py
+  playwright_nav_refresh.py
+```
 
 ## Requirements
 
-- Python 3.10+
-- SigenStor with Modbus TCP enabled (in mySigen app: Device → Settings → Modbus TCP Server Enable)
-- Device IP accessible from the computer (default port 502, slave 247)
+- Python 3.10+ (or Docker + Docker Compose)
+- SigenStor with Modbus TCP enabled (`mySigen` app → Device → Settings → Modbus TCP Server Enable)
+- Network access to the inverter on port `502` (Plant Slave ID `247`, Inverter Slave ID `1`)
 
-## Installation and Running
+## Quick Start
+
+### Standalone (Python)
 
 ```bash
-# 1. Clone or download the repo
-cd sigenstor-dashboard
-
-# 2. Create venv and install dependencies
 python -m venv .venv
-.venv\Scripts\activate          # Windows (PowerShell: .\.venv\Scripts\Activate.ps1)
-# or source .venv/bin/activate   # Linux/mac
+# Windows PowerShell: .\.venv\Scripts\Activate.ps1
+# Linux / macOS:      source .venv/bin/activate
 
 pip install -r requirements.txt
-
-# 3. Run the app
 python main.py
 ```
 
-The app will open in the browser: http://localhost:8080
+Open `http://localhost:8080`, go to **Settings**, enter your SigenStor LAN IP, Plant Slave ID (`247`), Inverter Slave ID (`1`), and active Tauron tariff / billing model, then click **Test Connection** and **Save Config**.
 
-**Note:** If `config.json` is missing or empty, the app will automatically create it using default settings on first run (both standalone and Docker).
-
-## Development Setup
+### Docker Compose
 
 ```bash
-# Install dev dependencies (includes playwright for UI tests)
-pip install -r requirements-dev.txt
-
-# Install Playwright browsers
-playwright install
-
-# Run the app
-python main.py
+docker compose up -d --build
 ```
 
-Useful test files (see `tests/` directory):
-- `tests/playwright_summary_test.py` - tests summary page
-- `tests/playwright_button_highlight_test.py` etc. for UI verification
+The compose file includes `tzdata` and `TZ=Europe/Warsaw` so Time-of-Use tariff zones and chart timestamps match local Polish time. Persist `./data`, `./logs`, and `./config.json` via volume mounts.
 
-See `tests/README.md` and `docker-compose.yml` for containerized dev/prod.
+## Running Tests
 
-## Default Configuration
+Always test against an isolated dev database and port (`8081`) so a running production instance is never touched:
 
-If `config.json` does not exist or is empty, defaults are loaded and the file is created automatically.
+```bash
+# Unit tests
+python tests/test_core_fixes.py
+python tests/test_maintenance_and_logs.py
+python tests/test_step6_split_real.py
 
-A `config.example.json` is provided in the repo. You can copy it to `config.json` and customize if you prefer.
+# Dev UI isolation + Playwright tests
+PORT=8081 SIGENSTOR_DB=data/sigenstor_dev.db python main.py
+```
 
-- IP: `192.168.33.13`
-- Port: `502`
-- Slave ID: `247`
-- Interval: `15` seconds (default in code; current example may differ)
+## Modbus Register Map (Read-Only)
 
-Go to the **Settings** tab, enter the correct data and click **Save Config** + **Test Connection**.
+Compatible with Sigenergy Modbus Protocol V1.7 / V2.x:
 
-## Modbus Structure (basic)
+| Scope | Parameter | Address | Type | Scale | Unit |
+|---|---|---|---|---|---|
+| Plant (`247`) | Grid Power | `30005` | int32 | `0.001` | kW (`+` import / `−` export) |
+| Plant (`247`) | Grid Status | `30009` | uint16 | `1` | `0`=On-Grid, `1/2`=Off-Grid |
+| Plant (`247`) | Battery SOC | `30014` | uint16 | `0.1` | `%` |
+| Plant (`247`) | PV Power | `30035` | int32 | `0.001` | kW |
+| Plant (`247`) | Battery Power | `30037` | int32 | `0.001` | kW (`+` charge / `−` discharge) |
+| Plant (`247`) | Max Charge / Discharge | `30041` / `30043` | int32 | `0.001` | kW |
+| Plant (`247`) | EMS Mode / State / SOH | `30003` / `30051` / `30087` | uint16 | `1` / `0.1` | enum / `%` |
+| Plant (`247`) | Lifetime Energy Meters | `30200`–`30239` | uint64 | `0.01` | kWh |
+| Plant (`247`, Holding) | Backup / Charge / Discharge Cut-Off SOC | `40046`–`40048` | uint16 | `0.1` | `%` |
+| Inverter (`1`) | Model / Firmware / Rated Specs | `30500`–`30549` | ASCII / uint32 | — | info |
+| Inverter (`1`) | Battery SOH / Cell Temp / Cell Voltage | `30602`–`30604`, `30620`–`30621` | u16 / s16 | `0.1` / `0.001` | `%` / `°C` / `V` |
+| Inverter (`1`) | Grid Freq / PCS Temp / L1–L3 V & A / PF | `31002`–`31023` | u16 / s16 / u32 / s32 | `0.01` / `0.1` / `0.001` | Hz / °C / V / A |
+| Inverter (`1`) | PV1–PV4 MPPT Voltage & Current | `31025`, `31027`–`31034` | uint16 / int16 | `0.1` / `0.01` | V / A |
 
-The app reads key registers (compatible with Sigenergy Modbus Protocol ~V1.7/V2.x):
+Derived house load: `Load = PV + Grid − Battery`.
 
-| Parameter      | Address | Type    | Scale   | Unit | Notes                          |
-|----------------|---------|---------|---------|------|--------------------------------|
-| Battery SOC    | 30014   | uint16  | 0.1     | %    |                                |
-| PV Power       | 30035   | int32   | 0.001   | kW   | Plant Photovoltaic power       |
-| Battery Power  | 30037   | int32   | 0.001   | kW   | + charge, - discharge          |
-| Grid Power     | 30005   | int32   | 0.001   | kW   | + import, - export             |
-| Grid Status    | 30009   | uint16  | 1       | -    | 0=OnGrid, 1/2=OffGrid          |
+## Security & Privacy
 
-**House Load Power** is calculated: `Load = PV + Grid - Battery`
-
-Registers can be easily extended in the code (see `REGISTERS` in `main.py`).
-
-**Note:** Make sure you use the correct Modbus protocol version for your firmware. Some newer versions (V2.8+) add direct load power registers.
-
-## Running in Background / Production (optional)
-
-- Use `python main.py --host 0.0.0.0 --port 8080` to listen on all interfaces.
-- For persistent operation: systemd, docker, or `nohup python main.py &`
-
-## Development / Adding Registers
-
-1. Add an entry in the `REGISTERS` dictionary in `main.py`.
-2. Update the DB table (or use existing columns + additional ones).
-3. Add cards/charts in the UI.
-4. The app is designed read-only.
-
-## Logs and Data
-
-- Database: `data/sigenstor.db`
-- Logs: `logs/` (if configured)
-- Config: `config.json` (generated on save)
-
-## Security
-
-- Read-only – no write commands are sent.
-- Do not expose the app publicly without authorization (nginx, auth, VPN).
+- Strictly **read-only** Modbus TCP (no write function codes are ever sent).
+- `config.json`, `data/`, `logs/`, and `screenshots/` are gitignored; never commit personal LAN IPs, serial numbers, databases, or credentials.
+- Do not expose the dashboard directly to the public internet without authentication or a VPN/reverse proxy.
 
 ## License
 
-MIT – use freely.
-
----
-
-Created according to the plan in `sigenstor-monitoring-app-prompt.md`. Happy energy monitoring! ☀️🔋
+MIT

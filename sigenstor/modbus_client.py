@@ -225,6 +225,190 @@ class SigenModbusClient:
             logger.debug(f"ESS limits read skipped: {e}")
             return None
 
+    @staticmethod
+    def _decode_u64(regs: List[int]) -> Optional[int]:
+        if len(regs) < 4:
+            return None
+        return (regs[0] << 48) | (regs[1] << 32) | (regs[2] << 16) | regs[3]
+
+    @staticmethod
+    def _decode_ascii(regs: List[int]) -> str:
+        raw = b"".join(struct.pack(">H", r) for r in regs)
+        return raw.split(b"\x00", 1)[0].decode("ascii", errors="ignore").strip()
+
+    async def read_diagnostics(
+        self,
+        inverter_slave_id: int = 1,
+        include_identity: bool = False,
+    ) -> Dict[str, Any]:
+        """Read-only fetch of extended SigenStor hardware diagnostics from both:
+          - Plant (slave 247): EMS mode, plant state, SOH, ESS cutoff limits, lifetime U64 energy meters
+          - Inverter (slave 1): model/FW, cell temps & voltage, PCS temp, 3-phase L1/L2/L3 V/I, Hz, PF, PV1-PV4 MPPT
+        Every block is fault-isolated so unsupported registers on older/other firmware never affect polling.
+        """
+        out: Dict[str, Any] = {}
+        if not self.client or not self.connected:
+            return out
+
+        # 1) Plant ESS SOC limits (holding 40046-40048)
+        lims = await self.read_ess_limits()
+        if lims:
+            out.update(lims)
+
+        # 2) Plant EMS work mode (30003), state (30051), plant SOH (30087)
+        try:
+            rr = await self.client.read_input_registers(address=30003, count=1, device_id=self.slave_id)
+            if not rr.isError() and rr.registers:
+                out["ems_work_mode"] = int(rr.registers[0])
+        except Exception:
+            pass
+        try:
+            rr = await self.client.read_input_registers(address=30051, count=1, device_id=self.slave_id)
+            if not rr.isError() and rr.registers:
+                out["plant_state"] = int(rr.registers[0])
+        except Exception:
+            pass
+        try:
+            rr = await self.client.read_input_registers(address=30087, count=1, device_id=self.slave_id)
+            if not rr.isError() and rr.registers:
+                soh = round(float(rr.registers[0]) * 0.1, 1)
+                if 0.0 < soh <= 100.0:
+                    out["battery_soh"] = soh
+        except Exception:
+            pass
+
+        # 3) Plant lifetime hardware energy meters (30200..30239, U64 * 0.01 kWh)
+        try:
+            rr = await self.client.read_input_registers(address=30200, count=40, device_id=self.slave_id)
+            if not rr.isError() and len(rr.registers) >= 40:
+                regs = rr.registers
+                def _kwh(off: int) -> Optional[float]:
+                    v = self._decode_u64(regs[off : off + 4])
+                    return round(v * 0.01, 2) if (v is not None and v < 10**11) else None
+
+                out["lifetime_bat_charge_kwh"] = _kwh(0)     # 30200
+                out["lifetime_bat_discharge_kwh"] = _kwh(4)  # 30204
+                out["lifetime_grid_import_kwh"] = _kwh(16)   # 30216
+                out["lifetime_grid_export_kwh"] = _kwh(20)   # 30220
+                out["lifetime_load_kwh"] = _kwh(28)          # 30228
+                out["lifetime_pv_kwh"] = _kwh(36)            # 30236
+        except Exception:
+            pass
+
+        # 4) Inverter identity (cached once per connection/startup; omits serial for privacy)
+        if include_identity and inverter_slave_id > 0:
+            try:
+                rr_m = await self.client.read_input_registers(address=30500, count=15, device_id=inverter_slave_id)
+                if not rr_m.isError() and rr_m.registers:
+                    model_str = self._decode_ascii(rr_m.registers)
+                    if model_str:
+                        out["model"] = model_str
+            except Exception:
+                pass
+            try:
+                rr_f = await self.client.read_input_registers(address=30525, count=15, device_id=inverter_slave_id)
+                if not rr_f.isError() and rr_f.registers:
+                    fw_str = self._decode_ascii(rr_f.registers)
+                    if fw_str:
+                        out["firmware"] = fw_str
+            except Exception:
+                pass
+            try:
+                rr_r = await self.client.read_input_registers(address=30540, count=10, device_id=inverter_slave_id)
+                if not rr_r.isError() and len(rr_r.registers) >= 10:
+                    rp = self._decode(rr_r.registers[0:2], "uint32")
+                    rc = self._decode(rr_r.registers[8:10], "uint32")
+                    if rp and 0 < rp <= 500000:
+                        out["rated_power_kw"] = round(rp * 0.001, 2)
+                    if rc and 0 < rc <= 500000:
+                        out["rated_battery_kwh"] = round(rc * 0.01, 2)
+            except Exception:
+                pass
+
+        # 5) Inverter ESS battery cell health (30602-30604 & 30620-30621)
+        if inverter_slave_id > 0:
+            try:
+                rr = await self.client.read_input_registers(address=30602, count=3, device_id=inverter_slave_id)
+                if not rr.isError() and len(rr.registers) >= 3:
+                    soh = round(float(rr.registers[0]) * 0.1, 1)
+                    if 0.0 < soh <= 100.0:
+                        out["battery_soh"] = soh
+                    t_avg = self._decode([rr.registers[1]], "int16")
+                    if t_avg is not None and -300 <= t_avg <= 900:
+                        out["cell_temp_avg_c"] = round(t_avg * 0.1, 1)
+                    v_avg = rr.registers[2]
+                    if 1500 <= v_avg <= 5000:
+                        out["cell_voltage_avg_v"] = round(v_avg * 0.001, 3)
+            except Exception:
+                pass
+            try:
+                rr = await self.client.read_input_registers(address=30620, count=2, device_id=inverter_slave_id)
+                if not rr.isError() and len(rr.registers) >= 2:
+                    t_max = self._decode([rr.registers[0]], "int16")
+                    t_min = self._decode([rr.registers[1]], "int16")
+                    if t_max is not None and -300 <= t_max <= 900:
+                        out["cell_temp_max_c"] = round(t_max * 0.1, 1)
+                    if t_min is not None and -300 <= t_min <= 900:
+                        out["cell_temp_min_c"] = round(t_min * 0.1, 1)
+            except Exception:
+                pass
+
+            # 6) Inverter 3-phase grid telemetry, PCS temp, PF & PV1..PV4 MPPT strings (31002..31034)
+            try:
+                rr = await self.client.read_input_registers(address=31002, count=33, device_id=inverter_slave_id)
+                if not rr.isError() and len(rr.registers) >= 25:
+                    regs = rr.registers
+                    # offset 0 = 31002
+                    freq = round(float(regs[0]) * 0.01, 2)
+                    if 40.0 <= freq <= 70.0:
+                        out["grid_freq_hz"] = freq
+                    pcs_t = self._decode([regs[1]], "int16")
+                    if pcs_t is not None and -200 <= pcs_t <= 1200:
+                        out["pcs_temp_c"] = round(pcs_t * 0.1, 1)
+
+                    # Phase voltages L1/L2/L3 at 31011..31016 (offsets 9..14)
+                    v_l1 = self._decode(regs[9:11], "uint32")
+                    v_l2 = self._decode(regs[11:13], "uint32")
+                    v_l3 = self._decode(regs[13:15], "uint32")
+                    phases_v = [round(v * 0.01, 1) for v in (v_l1, v_l2, v_l3) if v is not None and 5000 <= v <= 40000]
+                    if len(phases_v) == 3:
+                        out["phase_voltages_v"] = phases_v
+
+                    # Phase currents L1/L2/L3 at 31017..31022 (offsets 15..20)
+                    i_l1 = self._decode(regs[15:17], "int32")
+                    i_l2 = self._decode(regs[17:19], "int32")
+                    i_l3 = self._decode(regs[19:21], "int32")
+                    if None not in (i_l1, i_l2, i_l3):
+                        out["phase_currents_a"] = [round(abs(x) * 0.01, 2) for x in (i_l1, i_l2, i_l3)]
+
+                    # Power factor at 31023 (offset 21)
+                    pf_raw = self._decode([regs[21]], "int16")
+                    if pf_raw is not None and -1000 <= pf_raw <= 1000:
+                        out["power_factor"] = round(abs(pf_raw) * 0.001, 3)
+
+                    # MPPT count at 31025 (offset 23), PV1..PV4 V/I starting at 31027 (offset 25)
+                    n_str = int(regs[23]) if 1 <= regs[23] <= 4 else 0
+                    if n_str > 0 and len(regs) >= 25 + n_str * 2:
+                        pv_strings = []
+                        for idx in range(n_str):
+                            off = 25 + idx * 2
+                            v_raw = self._decode([regs[off]], "int16") or 0
+                            i_raw = self._decode([regs[off + 1]], "int16") or 0
+                            v_v = max(0.0, round(v_raw * 0.1, 1)) if v_raw < 15000 else 0.0
+                            i_a = max(0.0, round(i_raw * 0.01, 2)) if abs(i_raw) < 10000 else 0.0
+                            p_kw = round((v_v * i_a) / 1000.0, 3)
+                            pv_strings.append({
+                                "name": f"PV{idx + 1}",
+                                "voltage_v": v_v,
+                                "current_a": i_a,
+                                "power_kw": p_kw,
+                            })
+                        out["pv_strings"] = pv_strings
+            except Exception:
+                pass
+
+        return out
+
     async def test_connection(self, timeout: float = 6.0) -> Tuple[bool, str]:
         """Quick bounded test: connect and read SOC."""
         async def _probe() -> Tuple[bool, str]:

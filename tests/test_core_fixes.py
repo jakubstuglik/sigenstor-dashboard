@@ -396,6 +396,54 @@ def test_eta_sigenstor_limits_and_opusty_carryover_alignment() -> None:
     assert fin_oct["carry_used_kwh"] > 400.0 and fin_oct["banked_credit_kwh"] > 350.0
 
 
+def test_hardware_diagnostics_decoder_and_renderer() -> None:
+    """Verify U64 lifetime meter decoding, ASCII model decode, and 3-column hardware diagnostics HTML."""
+    # [0, 0, 3, 53800] -> (3*65536 + 53800) * 0.01 = 2504.08 kWh
+    raw_u64 = SigenModbusClient._decode_u64([0, 0, 3, 53800])
+    assert raw_u64 == 250408
+    # ASCII model decode ("SigenStor")
+    txt = SigenModbusClient._decode_ascii([0x5369, 0x6765, 0x6E53, 0x746F, 0x7200])
+    assert txt == "SigenStor", f"unexpected decoded string: {txt!r}"
+
+    html_out = charts.render_hardware_diagnostics_html(
+        {
+            "model": "SigenStor EC 10.0 TP",
+            "firmware": "V100R001",
+            "rated_power_kw": 10.0,
+            "rated_battery_kwh": 18.08,
+            "battery_soh": 100.0,
+            "cell_temp_avg_c": 29.2,
+            "cell_temp_min_c": 26.6,
+            "cell_temp_max_c": 32.6,
+            "cell_voltage_avg_v": 3.279,
+            "pcs_temp_c": 49.4,
+            "ems_work_mode": 0,
+            "plant_state": 1,
+            "grid_freq_hz": 50.02,
+            "power_factor": 0.996,
+            "phase_voltages_v": [232.4, 226.5, 228.0],
+            "phase_currents_a": [1.16, 0.84, 0.70],
+            "pv_strings": [
+                {"name": "PV1", "voltage_v": 420.5, "current_a": 6.2, "power_kw": 2.607},
+                {"name": "PV2", "voltage_v": 418.0, "current_a": 5.8, "power_kw": 2.424},
+            ],
+            "lifetime_bat_charge_kwh": 1185.19,
+            "lifetime_bat_discharge_kwh": 1153.63,
+            "lifetime_grid_import_kwh": 2246.18,
+            "lifetime_grid_export_kwh": 1054.01,
+            "lifetime_load_kwh": 3664.25,
+            "lifetime_pv_kwh": 2504.08,
+        },
+        capacity_kwh=18.0,
+    )
+    assert "SOH 100.0%" in html_out
+    assert "3.279 V" in html_out
+    assert "49.4 °C" in html_out
+    assert "232.4 V" in html_out and "50.02 Hz" in html_out
+    assert "PV1" in html_out and "2.61 kW" in html_out
+    assert "2,504 kWh" in html_out and "97.3%" in html_out
+
+
 if __name__ == "__main__":
     test_self_sufficiency_physical_formula()
     print("PASS self-sufficiency")
@@ -421,4 +469,6 @@ if __name__ == "__main__":
     print("PASS past-period queries, energy_hourly & monthly overview chart")
     test_eta_sigenstor_limits_and_opusty_carryover_alignment()
     print("PASS SigenStor ETA limits, Opusty carry-over & daily-hourly alignment")
+    test_hardware_diagnostics_decoder_and_renderer()
+    print("PASS hardware diagnostics decoder & 3-column HTML renderer")
     print("ALL CORE FIX TESTS PASSED")

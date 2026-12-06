@@ -6,7 +6,13 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 from .analytics import MAX_INTEGRATION_GAP_SEC, _parse_stored_ts, compute_battery_eta, to_local
-from .config import GRID_STATUS_MAP, get_battery_capacity_kwh, load_config
+from .config import (
+    EMS_WORK_MODE_MAP,
+    GRID_STATUS_MAP,
+    PLANT_STATE_MAP,
+    get_battery_capacity_kwh,
+    load_config,
+)
 from .tariffs import (
     BILLING_MODES,
     TAURON_TARIFFS,
@@ -1085,5 +1091,215 @@ def render_energy_flow_svg(
           <text y="23" text-anchor="middle" fill="#94a3b8" font-size="9.5">Active draw</text>
         </g>
       </svg>
+    </div>
+    """
+
+
+def render_hardware_diagnostics_html(diag: Optional[Dict[str, Any]], capacity_kwh: float = 18.0) -> str:
+    """Render a sleek 3-column HTML diagnostics panel for live SigenStor hardware telemetry:
+      1) Battery Pack Health & Thermals (SOH, cell temps min/avg/max, cell V, PCS temp, EMS mode, cycles & RTE)
+      2) Live 3-Phase Grid Quality (L1/L2/L3 voltage bars against EN 50160 207-253V limits, currents, Hz, PF)
+      3) PV MPPT Strings (PV1..PV4 live V/A/kW) + Lifetime Inverter Hardware Energy Meters
+    """
+    d = diag or {}
+    if not d:
+        return (
+            '<div style="padding:14px 4px; color:#94a3b8; font-size:12.5px;">'
+            'Waiting for extended SigenStor diagnostics (Slave 247 + Inverter Slave 1)…'
+            '</div>'
+        )
+
+    cap = float(d.get("rated_battery_kwh") or capacity_kwh or 18.0)
+
+    # --- 1) Battery Health & Thermals ---
+    soh = d.get("battery_soh")
+    soh_str = f"{soh:.1f}%" if soh is not None else "—"
+    soh_col = "#10b981" if (soh is None or soh >= 90) else ("#f59e0b" if soh >= 80 else "#ef4444")
+
+    t_avg = d.get("cell_temp_avg_c")
+    t_min = d.get("cell_temp_min_c")
+    t_max = d.get("cell_temp_max_c")
+    v_cell = d.get("cell_voltage_avg_v")
+    pcs_t = d.get("pcs_temp_c")
+    ems_code = d.get("ems_work_mode")
+    ems_str = EMS_WORK_MODE_MAP.get(ems_code, f"Mode {ems_code}") if ems_code is not None else "—"
+    state_code = d.get("plant_state")
+    state_str = PLANT_STATE_MAP.get(state_code, "Online") if state_code is not None else "Online"
+    model_str = d.get("model") or "SigenStor"
+    fw_str = d.get("firmware") or ""
+    rated_kw = d.get("rated_power_kw")
+
+    lt_chg = d.get("lifetime_bat_charge_kwh")
+    lt_dis = d.get("lifetime_bat_discharge_kwh")
+    cycles_str = f"{(lt_chg / cap):.1f}" if (lt_chg is not None and cap > 0.1) else "—"
+    rte_str = f"{(lt_dis / lt_chg * 100.0):.1f}%" if (lt_chg and lt_dis and lt_chg > 1.0) else "—"
+
+    # Thermal range bar (0..55 C scale)
+    temp_bar_html = ""
+    if t_avg is not None:
+        t_lo = t_min if t_min is not None else t_avg
+        t_hi = t_max if t_max is not None else t_avg
+        left_pct = max(0.0, min(96.0, (t_lo / 55.0) * 100.0))
+        width_pct = max(4.0, min(100.0 - left_pct, ((t_hi - t_lo) / 55.0) * 100.0))
+        bar_col = "#38bdf8" if t_hi < 15 else ("#10b981" if t_hi <= 36 else ("#f59e0b" if t_hi <= 45 else "#ef4444"))
+        delta_txt = f"Δ{t_hi - t_lo:.1f} °C" if (t_min is not None and t_max is not None) else ""
+        temp_bar_html = f"""
+        <div style="margin-top:6px;">
+          <div style="display:flex; justify-content:space-between; font-size:11px; color:#94a3b8; margin-bottom:4px;">
+            <span>Cell Temp: <strong style="color:#f1f5f9;">{t_avg:.1f} °C</strong></span>
+            <span>{t_lo:.1f}–{t_hi:.1f} °C {delta_txt}</span>
+          </div>
+          <div style="position:relative; height:6px; border-radius:999px; background:#1e293b; overflow:hidden;">
+            <div style="position:absolute; left:{left_pct:.1f}%; width:{width_pct:.1f}%; height:100%; border-radius:999px; background:{bar_col};"></div>
+          </div>
+        </div>
+        """
+
+    col1_html = f"""
+    <div style="background:rgba(15,23,42,0.65); border:1px solid rgba(51,65,85,0.65); border-radius:12px; padding:12px 14px; display:flex; flex-direction:column; gap:8px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <span style="font-size:12px; font-weight:700; color:#e2e8f0; letter-spacing:0.02em;">🔋 Battery &amp; Inverter Health</span>
+        <span style="font-size:11px; font-weight:700; color:{soh_col}; background:rgba(16,185,129,0.12); border:1px solid rgba(16,185,129,0.3); border-radius:999px; padding:1px 8px;">SOH {soh_str}</span>
+      </div>
+      <div style="display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px;">
+        <div style="background:rgba(2,6,23,0.55); border:1px solid rgba(30,41,59,0.9); border-radius:8px; padding:6px 8px;">
+          <div style="font-size:10px; color:#94a3b8;">Avg Cell Voltage</div>
+          <div style="font-size:13.5px; font-weight:700; color:#38bdf8; font-variant-numeric:tabular-nums;">{f'{v_cell:.3f} V' if v_cell is not None else '—'}</div>
+        </div>
+        <div style="background:rgba(2,6,23,0.55); border:1px solid rgba(30,41,59,0.9); border-radius:8px; padding:6px 8px;">
+          <div style="font-size:10px; color:#94a3b8;">PCS Inverter Temp</div>
+          <div style="font-size:13.5px; font-weight:700; color:{'#fbbf24' if (pcs_t or 0) >= 60 else '#f1f5f9'}; font-variant-numeric:tabular-nums;">{f'{pcs_t:.1f} °C' if pcs_t is not None else '—'}</div>
+        </div>
+        <div style="background:rgba(2,6,23,0.55); border:1px solid rgba(30,41,59,0.9); border-radius:8px; padding:6px 8px;">
+          <div style="font-size:10px; color:#94a3b8;">Equiv. Full Cycles</div>
+          <div style="font-size:13.5px; font-weight:700; color:#e2e8f0; font-variant-numeric:tabular-nums;">{cycles_str}</div>
+        </div>
+        <div style="background:rgba(2,6,23,0.55); border:1px solid rgba(30,41,59,0.9); border-radius:8px; padding:6px 8px;">
+          <div style="font-size:10px; color:#94a3b8;">DC Round-Trip Eff.</div>
+          <div style="font-size:13.5px; font-weight:700; color:#34d399; font-variant-numeric:tabular-nums;">{rte_str}</div>
+        </div>
+      </div>
+      {temp_bar_html}
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:4px; padding-top:6px; border-top:1px solid rgba(30,41,59,0.85); font-size:10.5px; color:#94a3b8;">
+        <span>EMS: <strong style="color:#cbd5e1;">{ems_str}</strong> · {state_str}</span>
+        <span>{model_str}{f' ({rated_kw:.0f} kW)' if rated_kw else ''}{f' · {fw_str}' if fw_str else ''}</span>
+      </div>
+    </div>
+    """
+
+    # --- 2) Live 3-Phase Grid Quality (EN 50160: 207-253 V) ---
+    p_volts = d.get("phase_voltages_v") or []
+    p_currs = d.get("phase_currents_a") or []
+    freq_hz = d.get("grid_freq_hz")
+    pf_val = d.get("power_factor")
+
+    grid_warn = any(v < 207.0 or v > 250.0 for v in p_volts)
+    grid_badge_txt = "High/Low V!" if grid_warn else "EN 50160 OK"
+    grid_badge_col = "#f59e0b" if grid_warn else "#10b981"
+
+    phase_rows_html = ""
+    if len(p_volts) == 3:
+        for idx, v in enumerate(p_volts):
+            i_a = p_currs[idx] if idx < len(p_currs) else 0.0
+            kva = v * i_a / 1000.0
+            # Map 200V..260V onto 0..100% bar; 230V sits at 50%, 253V at 88.3%
+            pos = max(2.0, min(98.0, (v - 200.0) / 60.0 * 100.0))
+            v_col = "#ef4444" if (v >= 251.0 or v <= 207.0) else ("#f59e0b" if v >= 245.0 else "#38bdf8")
+            phase_rows_html += f"""
+            <div style="display:flex; flex-direction:column; gap:3px;">
+              <div style="display:flex; justify-content:space-between; align-items:baseline; font-size:11.5px; font-variant-numeric:tabular-nums;">
+                <span style="font-weight:700; color:#cbd5e1;">L{idx + 1}</span>
+                <span style="font-weight:700; color:{v_col};">{v:.1f} V</span>
+                <span style="color:#94a3b8;">{i_a:.2f} A · {kva:.2f} kVA</span>
+              </div>
+              <div style="position:relative; height:6px; border-radius:999px; background:#1e293b;">
+                <div style="position:absolute; left:11.7%; width:76.6%; height:100%; background:rgba(16,185,129,0.18); border-radius:999px;"></div>
+                <div style="position:absolute; left:50%; top:-1px; width:1px; height:8px; background:rgba(148,163,184,0.45);"></div>
+                <div style="position:absolute; left:{pos:.1f}%; top:-2px; width:6px; height:10px; border-radius:3px; background:{v_col}; transform:translateX(-50%);"></div>
+              </div>
+            </div>
+            """
+    else:
+        phase_rows_html = '<div style="font-size:11.5px; color:#64748b; padding:8px 0;">3-phase telemetry unavailable on this inverter slave ID.</div>'
+
+    v_spread = f"Spread {max(p_volts) - min(p_volts):.1f} V" if len(p_volts) == 3 else ""
+    col2_html = f"""
+    <div style="background:rgba(15,23,42,0.65); border:1px solid rgba(51,65,85,0.65); border-radius:12px; padding:12px 14px; display:flex; flex-direction:column; justify-content:space-between; gap:8px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <span style="font-size:12px; font-weight:700; color:#e2e8f0; letter-spacing:0.02em;">⚡ 3-Phase Grid Quality</span>
+        <span style="font-size:10.5px; font-weight:700; color:{grid_badge_col}; background:rgba(16,185,129,0.12); border:1px solid rgba(16,185,129,0.3); border-radius:999px; padding:1px 8px;">{grid_badge_txt}</span>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        {phase_rows_html}
+      </div>
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; padding-top:6px; border-top:1px solid rgba(30,41,59,0.85); font-size:10.5px; color:#94a3b8; font-variant-numeric:tabular-nums;">
+        <span>Freq: <strong style="color:#e2e8f0;">{f'{freq_hz:.2f} Hz' if freq_hz is not None else '—'}</strong> · PF <strong style="color:#e2e8f0;">{f'{pf_val:.3f}' if pf_val is not None else '—'}</strong></span>
+        <span>{v_spread} · Safe 207–253 V</span>
+      </div>
+    </div>
+    """
+
+    # --- 3) PV MPPT Strings & Lifetime Hardware Energy Meters ---
+    pv_strings = d.get("pv_strings") or []
+    total_mppt_kw = sum(float(s.get("power_kw", 0.0)) for s in pv_strings)
+    mppt_status = f"{total_mppt_kw:.2f} kW active" if total_mppt_kw > 0.01 else "Standby (night)"
+
+    strings_html = ""
+    if pv_strings:
+        max_p = max([float(s.get("power_kw", 0.0)) for s in pv_strings] + [0.5])
+        for s in pv_strings:
+            p = float(s.get("power_kw", 0.0))
+            v = float(s.get("voltage_v", 0.0))
+            a = float(s.get("current_a", 0.0))
+            w_pct = max(0.0, min(100.0, (p / max_p) * 100.0)) if p > 0.005 else 0.0
+            strings_html += f"""
+            <div style="display:flex; align-items:center; gap:8px; font-size:11px; font-variant-numeric:tabular-nums;">
+              <span style="width:28px; font-weight:700; color:#fbbf24;">{s['name']}</span>
+              <div style="flex:1; height:6px; border-radius:999px; background:#1e293b; overflow:hidden;">
+                <div style="width:{w_pct:.1f}%; height:100%; background:linear-gradient(90deg,#f59e0b,#fbbf24); border-radius:999px;"></div>
+              </div>
+              <span style="min-width:118px; text-align:right; color:#cbd5e1;"><strong>{p:.2f} kW</strong> <span style="color:#64748b;">({v:.0f}V · {a:.1f}A)</span></span>
+            </div>
+            """
+    else:
+        strings_html = '<div style="font-size:11px; color:#64748b;">No MPPT string data reported.</div>'
+
+    lt_pv = d.get("lifetime_pv_kwh")
+    lt_ld = d.get("lifetime_load_kwh")
+    lt_gi = d.get("lifetime_grid_import_kwh")
+    lt_ge = d.get("lifetime_grid_export_kwh")
+    lt_self = (max(0.0, min(100.0, (1.0 - lt_gi / lt_ld) * 100.0))) if (lt_ld and lt_gi is not None and lt_ld > 0.1) else None
+    lt_co2_t = (lt_pv * 0.65 / 1000.0) if lt_pv is not None else None
+
+    def _fmt_kwh(v: Optional[float]) -> str:
+        return f"{v:,.0f} kWh" if v is not None else "—"
+
+    col3_html = f"""
+    <div style="background:rgba(15,23,42,0.65); border:1px solid rgba(51,65,85,0.65); border-radius:12px; padding:12px 14px; display:flex; flex-direction:column; justify-content:space-between; gap:8px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <span style="font-size:12px; font-weight:700; color:#e2e8f0; letter-spacing:0.02em;">☀️ PV Strings &amp; Lifetime Meters</span>
+        <span style="font-size:10.5px; color:#94a3b8;">{mppt_status}</span>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:5px;">
+        {strings_html}
+      </div>
+      <div style="display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px; padding-top:6px; border-top:1px solid rgba(30,41,59,0.85); font-size:11px; font-variant-numeric:tabular-nums;">
+        <div style="color:#94a3b8;">Lifetime PV: <strong style="color:#fbbf24;">{_fmt_kwh(lt_pv)}</strong></div>
+        <div style="color:#94a3b8;">Lifetime Load: <strong style="color:#fb923c;">{_fmt_kwh(lt_ld)}</strong></div>
+        <div style="color:#94a3b8;">Grid In: <strong style="color:#38bdf8;">{_fmt_kwh(lt_gi)}</strong></div>
+        <div style="color:#94a3b8;">Grid Out: <strong style="color:#fb7185;">{_fmt_kwh(lt_ge)}</strong></div>
+      </div>
+      <div style="display:flex; justify-content:space-between; font-size:10.5px; color:#94a3b8; font-variant-numeric:tabular-nums;">
+        <span>Lifetime Self-Suff.: <strong style="color:#34d399;">{f'{lt_self:.1f}%' if lt_self is not None else '—'}</strong></span>
+        <span>🌿 <strong style="color:#2dd4bf;">{f'{lt_co2_t:.2f} t' if lt_co2_t is not None else '—'}</strong> CO₂ avoided</span>
+      </div>
+    </div>
+    """
+
+    return f"""
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(290px, 1fr)); gap:12px; width:100%;">
+      {col1_html}
+      {col2_html}
+      {col3_html}
     </div>
     """

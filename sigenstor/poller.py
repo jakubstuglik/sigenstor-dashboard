@@ -1,7 +1,7 @@
 """Background Modbus poller & hourly incremental maintenance lifecycle manager."""
 import asyncio
 import time
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 
 from .config import load_config, logger
 from .db import aggregate_old_data, insert_reading
@@ -23,7 +23,9 @@ class PollerManager:
             "charge_cutoff_soc": None,
             "discharge_cutoff_soc": None,
         }
-        self._last_limits_poll: float = 0.0
+        self.diagnostics: Dict[str, Any] = {}
+        self._identity_cache: Dict[str, Any] = {}
+        self._last_diag_poll: float = 0.0
 
     async def _cancel_task(self, task: Optional[asyncio.Task]) -> None:
         if task and not task.done():
@@ -81,13 +83,26 @@ class PollerManager:
                     consecutive_failures = 0
                     self.latest_reading = reading
                     now_mono = time.monotonic()
-                    if (now_mono - self._last_limits_poll) >= 60.0 or self.ess_limits.get("backup_soc") is None:
+                    if (now_mono - self._last_diag_poll) >= 10.0 or not self.diagnostics:
                         try:
-                            lims = await self.modbus_client.read_ess_limits()
-                            if lims:
-                                self.ess_limits = lims
-                                self._last_limits_poll = now_mono
-                                logger.debug(f"SigenStor ESS limits: {lims}")
+                            inv_sid = int(cfg.get("inverter_slave_id", 1))
+                            need_id = not bool(self._identity_cache)
+                            diag = await self.modbus_client.read_diagnostics(
+                                inverter_slave_id=inv_sid,
+                                include_identity=need_id,
+                            )
+                            if diag:
+                                for id_k in ("model", "firmware", "rated_power_kw", "rated_battery_kwh"):
+                                    if id_k in diag:
+                                        self._identity_cache[id_k] = diag[id_k]
+                                merged = dict(self._identity_cache)
+                                merged.update(diag)
+                                merged["updated_mono"] = now_mono
+                                self.diagnostics = merged
+                                for lk in ("backup_soc", "charge_cutoff_soc", "discharge_cutoff_soc"):
+                                    if merged.get(lk) is not None:
+                                        self.ess_limits[lk] = merged[lk]
+                                self._last_diag_poll = now_mono
                         except Exception:
                             pass
                     try:
