@@ -5,15 +5,15 @@ A modern, read-only web dashboard for monitoring **Sigenergy SigenStor** solar &
 ## Key Features
 
 ### Real-time Dashboard
-- **Animated Live Power Flow Diagram**: directional SVG energy flows between Solar PV, Grid, SigenStor hub, Home Load, and Battery (with circular SOC progress ring and power pill above the inverter–battery link). Appears first on mobile screens for instant at-a-glance status.
+- **Animated Live Power Flow Diagram**: directional SVG energy flows between Solar PV, Grid, SigenStor hub, Home Load (with live 3-color PV/Battery/Grid supply-mix ring & dominant source label), and Battery (circular SOC progress ring + directional power badges on active links), plus a sleek integrated **Load Mix & Battery Limits** footer strip (`Pack kWh`, `Max Ch`, `Max Disch`). Appears first on mobile screens for instant at-a-glance status.
 - **Auto SigenStor Battery Limits & Clickable ETA Reserve**: automatically reads live SigenStor **Backup SOC (`40046`)**, **Charge Cut-Off SOC (`40047`)**, and **Discharge Cut-Off SOC (`40048`)** via read-only Modbus holding registers to compute accurate time-to-reserve / time-to-full ETAs — plus a clickable horizontal reserve menu (`Auto`, `5%`–`50%`) right below the battery node.
-- **Today at a Glance**: live daily self-sufficiency progress bar, PV yield, house load, peak powers, CO₂ avoided, estimated bill/savings, and active tariff zone countdown.
+- **Today at a Glance & Today's Live Power/SOC Curve**: live daily self-sufficiency progress bar, PV yield, house load, peak powers, CO₂ avoided, estimated bill/savings, active tariff zone countdown, and a compact real-time today power + SOC curve with Tauron peak shading and one-click jump to Historical Charts.
 - **Hardware Diagnostics & 3-Phase Grid Quality**: live read-only telemetry from both Plant (`slave 247`) and Inverter (`slave 1`) registers:
   - Battery **SOH (%)**, average/min/max **cell temperatures** with thermal range bar, **average cell voltage (V)**, **PCS inverter temperature (°C)**, **inverter uptime**, **EMS work mode**, **equivalent full cycles**, and **DC round-trip efficiency (%)**.
   - **3-Phase Grid Quality (`L1 / L2 / L3`)**: live phase voltages plotted against EN 50160 limits (`207–253 V`), phase currents, kVA, grid frequency (`Hz`), and power factor.
   - **Per-String PV MPPT (`PV1–PV4`)**: live voltage, current, and power bars per string.
   - **Lifetime Hardware Energy Meters**: 64-bit cumulative PV, load, grid import/export, and battery charge/discharge counters straight from inverter flash memory.
-- **Live Energy Flow, Battery SOC Gauge, Load Supply Mix & Period Bar Charts**: split independent-axis energy charts (`Today + Yesterday`, `Week + Month`, `Year`).
+- **Compact Energy Pulse Strip**: scannable 5-card rolling & YTD snapshot (`Today`, `Yesterday`, `7 Days`, `This Month`, `This Year`) with self-sufficiency progress bars and one-click jump to **Energy Summaries**.
 - **Responsive Mobile Navigation**: drawer starts collapsed on mobile viewports, toggles via hamburger, and auto-closes after navigation.
 
 ### Energy Summaries & Past-Period Explorer

@@ -445,6 +445,29 @@ def test_hardware_diagnostics_decoder_and_renderer() -> None:
     assert "2,504 kWh" in html_out and "97.3%" in html_out
     assert "33d 16h" in html_out
 
+    # Verify upgraded Live Power Flow SVG (Grid pill + Load supply mix subtitle) & new compact Dashboard components
+    svg_mix = charts.render_energy_flow_svg(60.0, 0.0, -0.8, 0.01, 0.81, 0, 18.0)
+    assert "99% Battery" in svg_mix and "← 0.80 kW" in svg_mix
+
+    mix_footer = charts.render_live_mix_footer_html(
+        pv=1.0, battery=-1.0, grid=0.0, load=2.0, soc=60.0, capacity_kwh=18.0,
+        max_charge_kw=11.0, max_discharge_kw=6.6,
+    )
+    assert "PV" in mix_footer and "50%" in mix_footer and "11.0 kW" in mix_footer and "6.6 kW" in mix_footer
+
+    pulse = charts.render_period_pulse_html([
+        ("Today", {"pv": 1.2, "load": 14.5, "grid_import": 8.0, "grid_export": 0.1, "self_sufficiency_pct": 44.8}),
+        ("Year", {"pv": 1513.0, "load": 2786.0, "grid_import": 1818.0, "grid_export": 551.0, "self_sufficiency_pct": 34.7}),
+    ])
+    assert "Today" in pulse and "This Year" in pulse and "1,513" in pulse
+
+    t0 = datetime(2026, 12, 6, 8, 0, tzinfo=timezone.utc)
+    today_fig = charts.create_today_timeline_chart([
+        {"timestamp": t0.isoformat(), "pv_power": 1.2, "battery_power": 0.5, "grid_power": -0.1, "load_power": 0.6, "soc": 65.0},
+        {"timestamp": (t0 + timedelta(minutes=15)).isoformat(), "pv_power": 2.4, "battery_power": 1.5, "grid_power": -0.2, "load_power": 0.7, "soc": 68.0},
+    ])
+    assert len(today_fig.data) == 5
+
 
 if __name__ == "__main__":
     test_self_sufficiency_physical_formula()

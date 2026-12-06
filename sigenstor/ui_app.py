@@ -36,11 +36,14 @@ from .charts import (
     create_sankey_figure,
     create_soc_chart,
     create_split_period_energy_charts,
+    create_today_timeline_chart,
     format_kw,
     make_mix_donut,
     make_soc_gauge,
     render_energy_flow_svg,
     render_hardware_diagnostics_html,
+    render_live_mix_footer_html,
+    render_period_pulse_html,
     status_badge,
 )
 from .config import (
@@ -69,6 +72,7 @@ from .db import (
     get_multi_period_summaries,
     get_recent_raw,
     get_today_live_insights,
+    get_today_timeline_points,
     invalidate_today_cache,
 )
 from .modbus_client import SigenModbusClient
@@ -321,6 +325,10 @@ class DashboardSession:
         self._last_eta_sig: Optional[Tuple[Any, ...]] = None
         self.live_hw_diag: Any = None
         self._last_diag_mono: float = 0.0
+        self.live_mix_footer: Any = None
+        self.live_today_timeline: Any = None
+        self.period_pulse_html: Any = None
+        self._period_loading: bool = False
         self.today_insights: Dict[str, Any] = {}
         self.today_self_bar: Any = None
         self.period_charts: Tuple[Any, Any, Any] = (None, None, None)
@@ -390,6 +398,9 @@ class DashboardSession:
             self._last_eta_sig = None
             self.live_hw_diag = None
             self._last_diag_mono = 0.0
+            self.live_mix_footer = None
+            self.live_today_timeline = None
+            self.period_pulse_html = None
             self.today_insights.clear()
             self.today_self_bar = None
         if not is_charts:
@@ -402,24 +413,34 @@ class DashboardSession:
         return self.view_seq
 
     async def refresh_period_energy_chart(self) -> None:
+        if self._period_loading:
+            return
+        self._period_loading = True
         seq = self.view_seq
         try:
             if not self.on_dashboard or not self._is_alive():
                 return
-            pdata, today_stats = await asyncio.gather(
+            bounds = compute_period_boundaries()
+            _, today_s_utc, today_e_utc = bounds[0]
+            pdata, today_stats, today_rows = await asyncio.gather(
                 get_multi_period_summaries(),
                 get_today_live_insights(),
+                get_today_timeline_points(today_s_utc, today_e_utc),
             )
             if not self.on_dashboard or self.view_seq != seq or not self._is_alive():
                 return
 
-            figs = create_split_period_energy_charts(pdata)
-            for ch, fig in zip(self.period_charts, figs):
-                if ch is not None:
-                    try:
-                        ch.update_figure(fig)
-                    except Exception:
-                        pass
+            if self.live_today_timeline is not None:
+                try:
+                    self.live_today_timeline.update_figure(create_today_timeline_chart(today_rows))
+                except Exception as e:
+                    logger.debug(f"today timeline update skipped: {e}")
+
+            if self.period_pulse_html is not None:
+                try:
+                    self.period_pulse_html.set_content(render_period_pulse_html(pdata))
+                except Exception as e:
+                    logger.debug(f"period pulse update skipped: {e}")
 
             try:
                 buy_pln, sell_pln = get_current_prices_pln()
@@ -455,10 +476,12 @@ class DashboardSession:
                     self.today_insights["tariff_next"].set_text(
                         f"{t_info['next_change']} · {t_info['export_caption']}"
                     )
-            except Exception:
-                pass
-        except Exception:
-            pass
+            except Exception as e:
+                logger.debug(f"today insights update skipped: {e}")
+        except Exception as e:
+            logger.warning(f"refresh_period_energy_chart error: {e}")
+        finally:
+            self._period_loading = False
 
     async def charts_auto_tick(self) -> None:
         if not self.on_charts or self.active_charts_loader is None or self._charts_loading or not self._is_alive():
@@ -787,22 +810,19 @@ class DashboardSession:
                         show_eta_text=False,
                     )
                 )
-            if self.live_sankey is not None:
-                self.live_sankey.update_figure(create_sankey_figure(avg_pv, avg_bat, avg_grd, avg_lod))
-        except Exception:
-            pass
-
-        try:
-            if self.live_gauge is not None:
-                self.live_gauge.update_figure(make_soc_gauge(r.soc or 0.0))
-            if self.live_mix is not None:
-                self.live_mix.update_figure(make_mix_donut(r.pv_power, r.battery_power, r.grid_power, r.load_power))
-            if self.live_bat_max_disch is not None:
-                md = r.battery_max_discharge_power
-                self.live_bat_max_disch.set_text(f"{md:.2f}" if md is not None else "—")
-            if self.live_bat_max_ch is not None:
-                mc = r.battery_max_charge_power
-                self.live_bat_max_ch.set_text(f"{mc:.2f}" if mc is not None else "—")
+            if self.live_mix_footer is not None:
+                self.live_mix_footer.set_content(
+                    render_live_mix_footer_html(
+                        r.pv_power,
+                        r.battery_power,
+                        r.grid_power,
+                        r.load_power,
+                        soc=r.soc,
+                        capacity_kwh=cap,
+                        max_charge_kw=r.battery_max_charge_power,
+                        max_discharge_kw=r.battery_max_discharge_power,
+                    )
+                )
         except Exception:
             pass
 
@@ -820,6 +840,8 @@ class DashboardSession:
         self.live_sublabels.clear()
         self.today_insights.clear()
         self.last_rendered_ts = None
+        self.last_period_refresh = time.monotonic()
+        self._period_loading = False
 
         cap_kwh = get_battery_capacity_kwh()
 
@@ -946,6 +968,10 @@ class DashboardSession:
                                     "text-[10px] text-slate-400 text-center whitespace-nowrap value-num leading-tight mt-0.5"
                                 )
 
+                        self.live_mix_footer = ui.html(
+                            render_live_mix_footer_html(0, 0, 0, 0, soc=None, capacity_kwh=cap_kwh)
+                        ).classes("w-full")
+
                     with ui.element("div").classes("sigen-card p-4 lg:col-span-5 flex flex-col justify-between gap-3.5"):
                         with ui.row().classes("w-full items-center justify-between"):
                             with ui.row().classes("items-center gap-2"):
@@ -994,51 +1020,22 @@ class DashboardSession:
                                 f"{t_now['next_change']} · {t_now['export_caption']}"
                             ).classes("text-[10px] text-slate-400 leading-snug whitespace-normal break-words value-num")
 
-                # Smoothed Energy Flow bars
-                with ui.element("div").classes("sigen-card p-4 w-full order-4"):
-                    with ui.row().classes("w-full items-center justify-between flex-wrap gap-2 mb-1"):
+                # Today's Live Power & Battery SOC Timeline
+                with ui.element("div").classes("sigen-card p-4 w-full flex flex-col gap-1 order-4"):
+                    with ui.row().classes("w-full items-center justify-between flex-wrap gap-2"):
                         with ui.row().classes("items-center gap-2"):
-                            ui.icon("swap_horiz").classes("text-lg text-sky-400")
-                            ui.label("Energy Flow").classes("text-base sm:text-lg font-semibold text-slate-100 section-title")
-                            ui.label("Mean of last 3 readings").classes(
-                                "text-[11px] px-2 py-0.5 rounded-full bg-slate-800/90 text-slate-400 border border-slate-700/60"
+                            ui.icon("show_chart").classes("text-lg text-sky-400")
+                            ui.label("Today's Power & Battery Curve").classes("text-base sm:text-lg font-semibold text-slate-100 section-title")
+                            ui.label("Live today · PV · Load · Battery · Grid · SOC %").classes(
+                                "text-[11px] px-2 py-0.5 rounded-full bg-slate-800/90 text-slate-400 border border-slate-700/60 hidden sm:inline-block"
                             )
-                        ui.label("+ charge / import · − discharge / export").classes("text-[11px] text-slate-500")
-                    self.live_sankey = _plotly(create_sankey_figure(0, 0, 0, 0))
-
-                # Battery Gauge + Load Supply Mix
-                with ui.element("div").classes("grid grid-cols-1 lg:grid-cols-2 gap-4 w-full order-5"):
-                    with ui.element("div").classes("sigen-card p-4 flex flex-col justify-between"):
-                        with ui.row().classes("w-full items-center justify-between mb-1"):
-                            with ui.row().classes("items-center gap-2"):
-                                ui.icon("battery_5_bar").classes("text-lg text-emerald-400")
-                                ui.label("Battery State of Charge").classes("text-base font-semibold text-slate-100")
-                            ui.label(f"{cap_kwh:.1f} kWh pack").classes(
-                                "text-[11px] px-2 py-0.5 rounded-full bg-slate-800/90 text-slate-400 border border-slate-700/60"
-                            )
-                        self.live_gauge = _plotly(make_soc_gauge(0))
-                        with ui.row().classes("w-full items-center justify-center gap-3 pt-2 border-t border-slate-800/80 flex-wrap"):
-                            with ui.row().classes("items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900/70 border border-slate-800"):
-                                ui.label("Max disch").classes("text-[11px] text-slate-400")
-                                self.live_bat_max_disch = ui.label("—").classes("font-mono text-slate-100 text-xs font-semibold value-num")
-                                ui.label("kW").classes("text-[11px] text-slate-500")
-                            with ui.row().classes("items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900/70 border border-slate-800"):
-                                ui.label("Max ch").classes("text-[11px] text-slate-400")
-                                self.live_bat_max_ch = ui.label("—").classes("font-mono text-slate-100 text-xs font-semibold value-num")
-                                ui.label("kW").classes("text-[11px] text-slate-500")
-
-                    with ui.element("div").classes("sigen-card p-4 flex flex-col justify-between"):
-                        with ui.row().classes("w-full items-center justify-between mb-1"):
-                            with ui.row().classes("items-center gap-2"):
-                                ui.icon("donut_large").classes("text-lg text-amber-400")
-                                ui.label("Load Supply Mix").classes("text-base font-semibold text-slate-100")
-                            ui.label("Live share").classes(
-                                "text-[11px] px-2 py-0.5 rounded-full bg-slate-800/90 text-slate-400 border border-slate-700/60"
-                            )
-                        self.live_mix = _plotly(make_mix_donut(0, 0, 0, 0))
+                        ui.button("Full Charts", on_click=self.show_charts, icon="open_in_new").props(
+                            "flat dense no-caps size=xs color=primary"
+                        )
+                    self.live_today_timeline = _plotly(create_today_timeline_chart([]))
 
                 # Hardware Health, 3-Phase Grid Quality, PV MPPT Strings & Lifetime Inverter Meters
-                with ui.element("div").classes("sigen-card p-4 w-full flex flex-col gap-3 order-6"):
+                with ui.element("div").classes("sigen-card p-4 w-full flex flex-col gap-3 order-5"):
                     with ui.row().classes("w-full items-center justify-between flex-wrap gap-2"):
                         with ui.row().classes("items-center gap-2"):
                             ui.icon("memory").classes("text-lg text-cyan-400")
@@ -1050,22 +1047,19 @@ class DashboardSession:
                         render_hardware_diagnostics_html(poller.diagnostics, cap_kwh)
                     ).classes("w-full")
 
-                # Energy by Period (3 independent-scale cards)
-                with ui.column().classes("w-full gap-2.5 order-7"):
-                    with ui.row().classes("w-full items-center justify-between"):
+                # Compact Period Pulse Strip (replaces legacy 3-chart Energy by Period section)
+                with ui.element("div").classes("sigen-card p-4 w-full flex flex-col gap-3 order-6"):
+                    with ui.row().classes("w-full items-center justify-between flex-wrap gap-2"):
                         with ui.row().classes("items-center gap-2"):
-                            ui.icon("bar_chart").classes("text-lg text-sky-400")
-                            ui.label("Energy by Period (kWh)").classes("text-base sm:text-lg font-semibold text-slate-100 section-title")
-                        ui.label("Independent y-axis per group").classes("text-[11px] text-slate-500")
-
-                    with ui.element("div").classes("grid grid-cols-1 md:grid-cols-3 gap-4 w-full"):
-                        with ui.element("div").classes("sigen-card p-3.5"):
-                            p1 = _plotly(create_period_energy_chart([], title="Today + Yesterday"))
-                        with ui.element("div").classes("sigen-card p-3.5"):
-                            p2 = _plotly(create_period_energy_chart([], title="Week + Month"))
-                        with ui.element("div").classes("sigen-card p-3.5"):
-                            p3 = _plotly(create_period_energy_chart([], title="Year"))
-                        self.period_charts = (p1, p2, p3)
+                            ui.icon("calendar_view_week").classes("text-lg text-emerald-400")
+                            ui.label("Energy Pulse").classes("text-base sm:text-lg font-semibold text-slate-100 section-title")
+                            ui.label("Rolling & YTD snapshot").classes(
+                                "text-[11px] px-2 py-0.5 rounded-full bg-slate-800/90 text-slate-400 border border-slate-700/60"
+                            )
+                        ui.button("Full Summary", on_click=self.show_summary, icon="open_in_new").props(
+                            "flat dense no-caps size=xs color=primary"
+                        )
+                    self.period_pulse_html = ui.html(render_period_pulse_html([])).classes("w-full")
 
                 self.dashboard_period_defer = True
                 if poller.latest_reading:
@@ -1074,7 +1068,7 @@ class DashboardSession:
                     except Exception:
                         pass
 
-                ui.label("Data is polled in background and saved to SQLite. Charts update automatically.").classes("text-xs text-slate-500 order-8")
+                ui.label("Data is polled in background and saved to SQLite. Charts update automatically.").classes("text-xs text-slate-500 order-7")
 
     async def open_charts_range(self, start_date_iso: str, end_date_iso: str, label: str) -> None:
         """Jump straight from Summary (or elsewhere) to Historical Charts loaded for a specific date range."""

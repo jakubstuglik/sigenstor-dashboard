@@ -5,7 +5,13 @@ from typing import Any, Dict, List, Optional, Tuple
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
-from .analytics import MAX_INTEGRATION_GAP_SEC, _parse_stored_ts, compute_battery_eta, to_local
+from .analytics import (
+    MAX_INTEGRATION_GAP_SEC,
+    _parse_stored_ts,
+    compute_battery_eta,
+    compute_power_flows,
+    to_local,
+)
 from .config import (
     EMS_WORK_MODE_MAP,
     GRID_STATUS_MAP,
@@ -1012,6 +1018,45 @@ def render_energy_flow_svg(
     )
     bat_pill_text_color = "#22d3ee" if bat_charging else ("#34d399" if bat_discharging else "#94a3b8")
 
+    grid_flow_pill = (
+        f"{grid_kw_str} →" if grid_importing else (f"← {grid_kw_str}" if grid_exporting else "Balanced")
+    )
+    grid_pill_text_color = "#60a5fa" if grid_importing else ("#c4b5fd" if grid_exporting else "#64748b")
+
+    # Live Load Supply Mix segmented ring around HOME LOAD (r=42)
+    flows = compute_power_flows(pv_v, bat_v, grid_v, load_v)
+    pv_to_h = flows["pv_to_home"]
+    bat_to_h = flows["bat_to_home"]
+    grid_to_h = flows["grid_to_home"]
+    mix_tot = pv_to_h + bat_to_h + grid_to_h
+    load_ring_r = 42.0
+    load_ring_circ = 2.0 * math.pi * load_ring_r
+    load_ring_arcs = ""
+    load_sub_txt = "Standby"
+    if mix_tot > 0.01:
+        pv_frac = pv_to_h / mix_tot
+        bat_frac = bat_to_h / mix_tot
+        grid_frac = grid_to_h / mix_tot
+        segs = [
+            (pv_frac, "#f59e0b", "Solar"),
+            (bat_frac, "#10b981", "Battery"),
+            (grid_frac, "#3b82f6", "Grid"),
+        ]
+        dom_frac, _, dom_name = max(segs, key=lambda x: x[0])
+        load_sub_txt = f"{dom_frac * 100.0:.0f}% {dom_name}"
+        offset_len = 0.0
+        for frac, seg_col, _ in segs:
+            seg_len = frac * load_ring_circ
+            if seg_len > 0.8:
+                load_ring_arcs += (
+                    f'<circle r="{load_ring_r:.1f}" fill="none" stroke="{seg_col}" stroke-width="4" '
+                    f'stroke-dasharray="{seg_len:.2f} {load_ring_circ:.2f}" '
+                    f'stroke-dashoffset="{-offset_len:.2f}" transform="rotate(-90)"/>'
+                )
+            offset_len += seg_len
+    else:
+        load_ring_arcs = f'<circle r="{load_ring_r:.1f}" fill="none" stroke="{load_color}" stroke-width="2" stroke-opacity="0.7"/>'
+
     eta_svg_markup = (
         f"""
           <!-- ETA caption below battery node -->
@@ -1040,6 +1085,13 @@ def render_energy_flow_svg(
         {p_load}
         {p_grid}
         {p_bat}
+
+        <!-- Grid directional badge above the GRID <-> SIGENSTOR connecting line -->
+        <g transform="translate(186, 146)">
+          <rect x="-36" y="-11" width="72" height="20" rx="10"
+                fill="#0b1222" stroke="{grid_color}" stroke-opacity="{'0.55' if grid_active else '0.35'}" stroke-width="1"/>
+          <text y="3" text-anchor="middle" fill="{grid_pill_text_color}" font-size="10" font-weight="700">{grid_flow_pill}</text>
+        </g>
 
         <!-- Battery power badge above the SIGENSTOR <-> BATTERY connecting line -->
         <g transform="translate(372, 146)">
@@ -1083,14 +1135,233 @@ def render_energy_flow_svg(
           <text y="23" text-anchor="middle" fill="#94a3b8" font-size="9.5">{bat_sub}</text>{eta_svg_markup}
         </g>
 
-        <!-- BOTTOM NODE: HOME LOAD -->
+        <!-- BOTTOM NODE: HOME LOAD (with live 3-color Supply Mix ring!) -->
         <g transform="translate(280, 286)">
-          <circle r="44" fill="#111a2e" stroke="{load_color}" stroke-width="2" stroke-opacity="0.85"/>
+          <circle r="44" fill="#111a2e" stroke="rgba(148,163,184,0.16)" stroke-width="2"/>
+          <circle r="{load_ring_r:.1f}" fill="none" stroke="rgba(148,163,184,0.12)" stroke-width="4"/>
+          {load_ring_arcs}
           <text y="-15" text-anchor="middle" fill="#fb923c" font-size="10" font-weight="700" letter-spacing="0.06em">HOME LOAD</text>
           <text y="7" text-anchor="middle" fill="#f8fafc" font-size="15.5" font-weight="700">{load_kw_str}</text>
-          <text y="23" text-anchor="middle" fill="#94a3b8" font-size="9.5">Active draw</text>
+          <text y="23" text-anchor="middle" fill="#94a3b8" font-size="9.5">{load_sub_txt}</text>
         </g>
       </svg>
+    </div>
+    """
+
+
+def render_live_mix_footer_html(
+    pv: Optional[float],
+    battery: Optional[float],
+    grid: Optional[float],
+    load: Optional[float],
+    soc: Optional[float] = None,
+    capacity_kwh: float = 18.0,
+    max_charge_kw: Optional[float] = None,
+    max_discharge_kw: Optional[float] = None,
+) -> str:
+    """Compact footer inside the Live Power Flow card replacing the legacy SOC gauge + Load Supply Mix donut:
+      - Stacked live load supply mix bar (PV direct / Battery discharge / Grid import %)
+      - Compact battery energy & max charge/discharge limit chips
+    """
+    flows = compute_power_flows(
+        max(0.0, float(pv or 0.0)),
+        float(battery or 0.0),
+        float(grid or 0.0),
+        max(0.0, float(load or 0.0)),
+    )
+    tot = flows["pv_to_home"] + flows["bat_to_home"] + flows["grid_to_home"]
+    if tot > 0.01:
+        pv_pct = flows["pv_to_home"] / tot * 100.0
+        bat_pct = flows["bat_to_home"] / tot * 100.0
+        grid_pct = max(0.0, 100.0 - pv_pct - bat_pct)
+    else:
+        pv_pct = bat_pct = grid_pct = 0.0
+
+    stored = (float(soc or 0.0) * float(capacity_kwh or 18.0) / 100.0) if soc is not None else None
+    stored_str = f"{stored:.1f}/{capacity_kwh:.0f} kWh" if stored is not None else "—"
+    ch_str = f"{max_charge_kw:.1f} kW" if max_charge_kw is not None else "—"
+    dis_str = f"{max_discharge_kw:.1f} kW" if max_discharge_kw is not None else "—"
+
+    return f"""
+    <div style="display:flex; flex-direction:column; gap:7px; padding-top:8px; border-top:1px solid rgba(30,41,59,0.85); width:100%;">
+      <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; font-size:11px; font-variant-numeric:tabular-nums;">
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; color:#94a3b8;">
+          <span style="color:#cbd5e1; font-weight:600;">Load Mix:</span>
+          <span><span style="color:#f59e0b;">●</span> PV <strong style="color:#fbbf24;">{pv_pct:.0f}%</strong></span>
+          <span><span style="color:#10b981;">●</span> Bat <strong style="color:#34d399;">{bat_pct:.0f}%</strong></span>
+          <span><span style="color:#3b82f6;">●</span> Grid <strong style="color:#60a5fa;">{grid_pct:.0f}%</strong></span>
+        </div>
+        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:10.5px; color:#94a3b8;">
+          <span style="padding:1px 7px; border-radius:6px; background:rgba(15,23,42,0.8); border:1px solid rgba(51,65,85,0.7);">Pack <strong style="color:#e2e8f0;">{stored_str}</strong></span>
+          <span style="padding:1px 7px; border-radius:6px; background:rgba(15,23,42,0.8); border:1px solid rgba(51,65,85,0.7);">Max Ch <strong style="color:#22d3ee;">{ch_str}</strong></span>
+          <span style="padding:1px 7px; border-radius:6px; background:rgba(15,23,42,0.8); border:1px solid rgba(51,65,85,0.7);">Max Disch <strong style="color:#34d399;">{dis_str}</strong></span>
+        </div>
+      </div>
+      <div style="display:flex; width:100%; height:5px; border-radius:999px; background:#1e293b; overflow:hidden; gap:1px;">
+        <div style="width:{pv_pct:.1f}%; background:#f59e0b; transition:width 0.4s;"></div>
+        <div style="width:{bat_pct:.1f}%; background:#10b981; transition:width 0.4s;"></div>
+        <div style="width:{grid_pct:.1f}%; background:#3b82f6; transition:width 0.4s;"></div>
+      </div>
+    </div>
+    """
+
+
+def create_today_timeline_chart(rows: List[Dict[str, Any]]) -> go.Figure:
+    """Compact live Power (kW) + Battery SOC (%) curve for Today on the Real-time Dashboard."""
+    if not rows:
+        return _empty_figure("Today's Power & Battery SOC", "Waiting for today's telemetry…", height=235)
+
+    # Downsample to <= 450 points for instantaneous rendering on the Dashboard
+    step = max(1, len(rows) // 450)
+    sampled = rows[::step]
+    if sampled[-1] is not rows[-1]:
+        sampled.append(rows[-1])
+
+    ts = [to_local(_parse_stored_ts(r["timestamp"])) for r in sampled]
+    pv = [float(r.get("pv_power") or 0.0) for r in sampled]
+    bat = [float(r.get("battery_power") or 0.0) for r in sampled]
+    grid = [float(r.get("grid_power") or 0.0) for r in sampled]
+    load = [float(r.get("load_power") or 0.0) for r in sampled]
+    soc = [float(r.get("soc") or 0.0) for r in sampled]
+
+    fig = make_subplots(specs=[[{"secondary_y": True}]])
+    cfg = load_config()
+    shapes = _build_tou_peak_shapes(ts, get_active_tariff_id(cfg), cfg)
+
+    fig.add_trace(
+        go.Scatter(
+            x=ts, y=pv, name="PV",
+            mode="lines",
+            line=dict(color="#f59e0b", width=2.0),
+            fill="tozeroy",
+            fillcolor="rgba(245, 158, 11, 0.14)",
+            hovertemplate="PV: <b>%{y:.2f} kW</b><extra></extra>",
+        ),
+        secondary_y=False,
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=ts, y=load, name="Load",
+            mode="lines",
+            line=dict(color="#fb923c", width=1.9),
+            hovertemplate="Load: <b>%{y:.2f} kW</b><extra></extra>",
+        ),
+        secondary_y=False,
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=ts, y=bat, name="Battery",
+            mode="lines",
+            line=dict(color="#10b981", width=1.6),
+            hovertemplate="Battery: <b>%{y:+.2f} kW</b><extra></extra>",
+        ),
+        secondary_y=False,
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=ts, y=grid, name="Grid",
+            mode="lines",
+            line=dict(color="#38bdf8", width=1.5),
+            hovertemplate="Grid: <b>%{y:+.2f} kW</b><extra></extra>",
+        ),
+        secondary_y=False,
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=ts, y=soc, name="SOC %",
+            mode="lines",
+            line=dict(color="#22d3ee", width=2.0, dash="dot"),
+            hovertemplate="SOC: <b>%{y:.1f}%</b><extra></extra>",
+        ),
+        secondary_y=True,
+    )
+
+    fig.update_layout(
+        hovermode="x unified",
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(15, 23, 42, 0.28)",
+        font=dict(color=CHART_TEXT_COLOR, size=11, family=CHART_FONT_FAMILY),
+        height=245,
+        margin=dict(l=46, r=44, t=26, b=28),
+        legend=dict(orientation="h", y=1.15, x=0.5, xanchor="center", bgcolor="rgba(0,0,0,0)"),
+        hoverlabel=CHART_HOVER,
+        shapes=shapes,
+    )
+    fig.update_xaxes(
+        gridcolor=CHART_GRID_COLOR,
+        tickfont=dict(color=CHART_MUTED_COLOR, size=10.5),
+        showspikes=True,
+        spikemode="across",
+        spikecolor="rgba(148, 163, 184, 0.3)",
+        spikethickness=1,
+        spikedash="dot",
+    )
+    fig.update_yaxes(
+        title_text="kW",
+        gridcolor=CHART_GRID_COLOR,
+        zeroline=True,
+        zerolinecolor="rgba(148, 163, 184, 0.28)",
+        tickfont=dict(color=CHART_MUTED_COLOR, size=10.5),
+        secondary_y=False,
+    )
+    fig.update_yaxes(
+        title_text="SOC %",
+        range=[0, 105],
+        showgrid=False,
+        tickfont=dict(color="#22d3ee", size=10.5),
+        title_font=dict(color="#22d3ee", size=10.5),
+        secondary_y=True,
+    )
+    return fig
+
+
+def render_period_pulse_html(summaries: List[Tuple[str, Dict[str, Any]]]) -> str:
+    """Sleek 5-card horizontal Period Pulse strip replacing the clunky 3-chart Energy by Period section."""
+    if not summaries:
+        return '<div style="padding:10px 4px; color:#94a3b8; font-size:12px;">Loading period snapshots…</div>'
+
+    label_map = {
+        "Today": "Today",
+        "Yesterday": "Yesterday",
+        "Week (rolling)": "7 Days",
+        "Month": "This Month",
+        "Year": "This Year",
+    }
+
+    cards_html = ""
+    for raw_lbl, s in summaries:
+        title = label_map.get(raw_lbl, raw_lbl)
+        pv = float(s.get("pv", 0.0) or 0.0)
+        load = float(s.get("load", 0.0) or 0.0)
+        g_in = float(s.get("grid_import", 0.0) or 0.0)
+        g_out = float(s.get("grid_export", 0.0) or 0.0)
+        self_p = float(s.get("self_sufficiency_pct", 0.0) or 0.0)
+
+        def _fk(v: float) -> str:
+            return f"{v:,.0f}" if v >= 100.0 else f"{v:.1f}"
+
+        badge_col = "#10b981" if self_p >= 60 else ("#38bdf8" if self_p >= 30 else "#94a3b8")
+        cards_html += f"""
+        <div style="background:rgba(15,23,42,0.65); border:1px solid rgba(51,65,85,0.65); border-radius:12px; padding:11px 12px; display:flex; flex-direction:column; gap:7px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+            <span style="font-size:12px; font-weight:700; color:#e2e8f0;">{title}</span>
+            <span style="font-size:10.5px; font-weight:700; color:{badge_col}; background:rgba(16,185,129,0.1); border:1px solid rgba(51,65,85,0.7); border-radius:999px; padding:0px 7px; font-variant-numeric:tabular-nums;">{self_p:.0f}% self</span>
+          </div>
+          <div style="width:100%; height:4px; border-radius:999px; background:#1e293b; overflow:hidden;">
+            <div style="width:{max(0.0, min(100.0, self_p)):.1f}%; height:100%; background:linear-gradient(90deg,#10b981,#22d3ee); border-radius:999px;"></div>
+          </div>
+          <div style="display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px 8px; font-size:11px; font-variant-numeric:tabular-nums;">
+            <div style="color:#94a3b8;">☀️ <strong style="color:#fbbf24;">{_fk(pv)}</strong> <span style="font-size:9.5px;">kWh</span></div>
+            <div style="color:#94a3b8;">🏠 <strong style="color:#fb923c;">{_fk(load)}</strong> <span style="font-size:9.5px;">kWh</span></div>
+            <div style="color:#94a3b8;">⬇️ <strong style="color:#38bdf8;">{_fk(g_in)}</strong> <span style="font-size:9.5px;">kWh</span></div>
+            <div style="color:#94a3b8;">⬆️ <strong style="color:#fb7185;">{_fk(g_out)}</strong> <span style="font-size:9.5px;">kWh</span></div>
+          </div>
+        </div>
+        """
+
+    return f"""
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(175px, 1fr)); gap:10px; width:100%;">
+      {cards_html}
     </div>
     """
 

@@ -1148,6 +1148,40 @@ async def get_composite_readings(hours: int, db_file: Optional[Path] = None) -> 
     return await get_composite_readings_range(now - timedelta(hours=hours), now, db_file=db_file)
 
 
+async def get_today_timeline_points(
+    since: datetime, until: datetime, db_file: Optional[Path] = None
+) -> List[Dict[str, Any]]:
+    """Fast 1-minute SQL-bucketed power + SOC timeline for Today's Dashboard curve (<60ms, <=1440 pts)."""
+    try:
+        async with _connect(db_file) as db:
+            cur = await db.execute(
+                """SELECT substr(timestamp, 1, 16) AS mn,
+                          AVG(pv_power), AVG(battery_power), AVG(grid_power), AVG(load_power), AVG(soc)
+                   FROM measurements
+                   WHERE timestamp >= ? AND timestamp <= ?
+                   GROUP BY mn
+                   ORDER BY mn ASC""",
+                (since.isoformat(), until.isoformat()),
+            )
+            rows = await cur.fetchall()
+            out: List[Dict[str, Any]] = []
+            for mn, pv, bat, grd, ld, soc in rows:
+                if not mn:
+                    continue
+                out.append({
+                    "timestamp": mn + ":00+00:00",
+                    "pv_power": round(float(pv or 0.0), 3),
+                    "battery_power": round(float(bat or 0.0), 3),
+                    "grid_power": round(float(grd or 0.0), 3),
+                    "load_power": round(float(ld or 0.0), 3),
+                    "soc": round(float(soc), 1) if soc is not None else None,
+                })
+            return out
+    except Exception as e:
+        logger.debug(f"get_today_timeline_points failed: {e}")
+        return []
+
+
 async def get_composite_readings_range(
     since: datetime,
     until: datetime,
