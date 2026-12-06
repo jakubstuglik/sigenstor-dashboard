@@ -16,6 +16,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy application code
 COPY main.py .
+COPY sigenstor ./sigenstor
 
 # Create directories that will be used as volumes
 RUN mkdir -p data logs
